@@ -67,7 +67,7 @@ test("AI settings persist local providers, mask API keys and detect installed Co
 test("configured OpenAI-compatible Director uses the saved endpoint, model and key without exposing the key", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "foundry-ai-gateway-"));
   const runtime = createFoundry(root, { seed: false });
-  let captured: { url?: string; authorization?: string; body?: { model?: string } } = {};
+  let captured: { url?: string; authorization?: string; body?: { model?: string; reasoning_effort?: string } } = {};
   const mock = createServer((request, response) => {
     let raw = "";
     request.on("data", (chunk) => {
@@ -77,7 +77,7 @@ test("configured OpenAI-compatible Director uses the saved endpoint, model and k
       captured = {
         url: request.url,
         authorization: request.headers.authorization,
-        body: JSON.parse(raw) as { model?: string }
+        body: JSON.parse(raw) as { model?: string; reasoning_effort?: string }
       };
       const project = runtime.graph.listProjects().find((item) => item.name === "API 配置验收")!;
       const state = runtime.graph.getState(project.id);
@@ -132,6 +132,7 @@ test("configured OpenAI-compatible Director uses the saved endpoint, model and k
     assert.equal(captured.url, "/v1/chat/completions");
     assert.equal(captured.authorization, "Bearer sk-runtime-secret-5678");
     assert.equal(captured.body?.model, "foundry-mock");
+    assert.equal(captured.body?.reasoning_effort, "max");
 
     const savedDeepSeek = runtime.aiSettings.save({
       provider: "deepseek",
@@ -150,6 +151,7 @@ test("configured OpenAI-compatible Director uses the saved endpoint, model and k
     assert.equal(captured.url, "/v1/chat/completions");
     assert.equal(captured.authorization, "Bearer sk-deepseek-runtime-4321");
     assert.equal(captured.body?.model, "deepseek-mock");
+    assert.equal(captured.body?.reasoning_effort, "max");
   } finally {
     await new Promise<void>((resolve) => mock.close(() => resolve()));
     runtime.database.close();

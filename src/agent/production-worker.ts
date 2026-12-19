@@ -110,19 +110,20 @@ function demoDeliverable(input: ProductionWorkerInput): ProductionWorkerOutput {
 }
 
 async function openAiWorker(
-  config: ReturnType<AISettingsService["get"]>,
+  api: { apiKey: string; baseUrl: string; model: string },
   input: ProductionWorkerInput
 ): Promise<ProductionWorkerOutput> {
-  if (!config.openai.apiKey) throw new Error("OpenAI API Key 未配置。");
-  const response = await fetch(`${config.openai.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+  if (!api.apiKey) throw new Error("模型 API Key 未配置。");
+  const response = await fetch(`${api.baseUrl.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${config.openai.apiKey}`
+      authorization: `Bearer ${api.apiKey}`
     },
     signal: AbortSignal.timeout(Number(process.env.FOUNDRY_AI_TIMEOUT_MS ?? 300_000)),
     body: JSON.stringify({
-      model: config.openai.model,
+      model: api.model,
+      reasoning_effort: process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max",
       temperature: 0.2,
       response_format: { type: "json_object" },
       messages: [
@@ -153,6 +154,8 @@ function localCliWorker(
     const args = [
       "exec",
       "--skip-git-repo-check",
+      "-c",
+      `model_reasoning_effort="${process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max"}"`,
       "--sandbox",
       "read-only",
       "--color",
@@ -184,6 +187,7 @@ function localCliWorker(
   const resolved = resolveExecutableCommand(config.claudeCode.command);
   if (!resolved) throw new Error(`未找到 Claude Code CLI：${config.claudeCode.command}`);
   const args = ["-p", "--restricted", "--tools", "", "--output-format", "text"];
+  args.push("--effort", process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max");
   if (config.claudeCode.model) args.push("--model", config.claudeCode.model);
   const invocation = commandInvocation(resolved, args);
   const result = spawnSync(invocation.executable, invocation.args, {
@@ -206,7 +210,8 @@ export class ConfigurableProductionWorkerGateway implements ProductionWorkerGate
   async generate(input: ProductionWorkerInput): Promise<ProductionWorkerOutput> {
     const config = this.settings.get();
     if (config.provider === "demo") return demoDeliverable(input);
-    if (config.provider === "openai") return openAiWorker(config, input);
+    if (config.provider === "openai") return openAiWorker(config.openai, input);
+    if (config.provider === "deepseek") return openAiWorker(config.deepseek, input);
     return localCliWorker(config, input);
   }
 }

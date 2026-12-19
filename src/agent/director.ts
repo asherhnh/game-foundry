@@ -163,7 +163,7 @@ function isolatedCodexHome(model: string): { home: string; model: string; env: N
     const baseUrl = (process.env.FOUNDRY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com/").replace(/\/?$/, "/");
     writeFileSync(
       path.join(home, "config.toml"),
-      `model = ${JSON.stringify(selected)}\nmodel_provider = "foundry_deepseek"\nmodel_reasoning_effort = "low"\n\n[model_providers.foundry_deepseek]\nname = "DeepSeek"\nbase_url = ${JSON.stringify(baseUrl)}\nwire_api = "responses"\nenv_key = "DEEPSEEK_API_KEY"\n`,
+      `model = ${JSON.stringify(selected)}\nmodel_provider = "foundry_deepseek"\nmodel_reasoning_effort = "max"\n\n[model_providers.foundry_deepseek]\nname = "DeepSeek"\nbase_url = ${JSON.stringify(baseUrl)}\nwire_api = "responses"\nenv_key = "DEEPSEEK_API_KEY"\n`,
       "utf8"
     );
     return { home, model: selected, env };
@@ -362,6 +362,7 @@ export class OpenAICompatibleDirectorGateway implements DirectorGateway {
     const apiKey = this.config?.apiKey || process.env.OPENAI_API_KEY;
     const baseUrl = this.config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
     const model = this.config?.model || process.env.OPENAI_MODEL || "gpt-4.1-mini";
+    const reasoningEffort = process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max";
     if (!apiKey) throw new Error("OPENAI_API_KEY not configured.");
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
@@ -369,6 +370,7 @@ export class OpenAICompatibleDirectorGateway implements DirectorGateway {
       signal: AbortSignal.timeout(Number(process.env.FOUNDRY_AI_TIMEOUT_MS ?? 300_000)),
       body: JSON.stringify({
         model,
+        reasoning_effort: reasoningEffort,
         temperature: 0.3,
         response_format: { type: "json_object" },
         messages: [
@@ -447,7 +449,7 @@ export class LocalCliDirectorGateway implements DirectorGateway {
       }
     }
 
-    const args = ["-p", "--restricted", "--tools", "", "--output-format", "text"];
+    const args = ["-p", "--restricted", "--tools", "", "--output-format", "text", "--effort", process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max"];
     if (this.model) args.push("--model", this.model);
     const invocation = commandInvocation(resolvedCommand, args);
     const result = await runChild(invocation, { cwd: workdir, input: prompt, timeout });
