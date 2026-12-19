@@ -1,0 +1,500 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+export class FoundryDatabase {
+  readonly db: DatabaseSync;
+  readonly filePath: string;
+  private transactionDepth = 0;
+
+  constructor(filePath: string) {
+    this.filePath = filePath;
+    if (filePath !== ":memory:") {
+      mkdirSync(path.dirname(filePath), { recursive: true });
+    }
+    this.db = new DatabaseSync(filePath);
+    this.db.exec("PRAGMA foreign_keys = ON");
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    this.migrate();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  transaction<T>(fn: () => T): T {
+    if (this.transactionDepth > 0) {
+      const savepoint = `foundry_sp_${this.transactionDepth}`;
+      this.db.exec(`SAVEPOINT ${savepoint}`);
+      this.transactionDepth += 1;
+      try {
+        const result = fn();
+        this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        return result;
+      } catch (error) {
+        this.db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        throw error;
+      } finally {
+        this.transactionDepth -= 1;
+      }
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    this.transactionDepth = 1;
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.transactionDepth = 0;
+    }
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS graph_revisions (
+        project_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        cause TEXT NOT NULL,
+        source_id TEXT NOT NULL DEFAULT '',
+        actor TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, revision),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS graph_nodes (
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        data_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, id),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS graph_edges (
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, id),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_graph_edges_from ON graph_edges(project_id, from_id);
+      CREATE INDEX IF NOT EXISTS idx_graph_edges_to ON graph_edges(project_id, to_id);
+
+      CREATE TABLE IF NOT EXISTS audit_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        command TEXT NOT NULL,
+        target TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        prev_hash TEXT NOT NULL,
+        entry_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS scenarios (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        base_revision INTEGER NOT NULL,
+        baseline_json TEXT NOT NULL DEFAULT '{}',
+        patches_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS sketches (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        proposal_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS evidence (
+        project_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        scenario_id TEXT,
+        graph_revision INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        subject_ids_json TEXT NOT NULL,
+        dependency_ids_json TEXT NOT NULL,
+        dependency_digest TEXT NOT NULL,
+        environment_digest TEXT NOT NULL,
+        artifact_uri TEXT NOT NULL,
+        artifact_sha256 TEXT NOT NULL,
+        report_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, id),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 1,
+        budget_cents INTEGER NOT NULL DEFAULT 0,
+        cost_cents INTEGER NOT NULL DEFAULT 0,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
+        heartbeat_at TEXT,
+        checkpoint_json TEXT,
+        result_json TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state, created_at);
+
+      CREATE TABLE IF NOT EXISTS outbox (
+        operation_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        intent_json TEXT NOT NULL,
+        state TEXT NOT NULL,
+        result_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS grants (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        agent_run_id TEXT NOT NULL,
+        work_order_id TEXT NOT NULL,
+        resource_namespace TEXT NOT NULL,
+        target TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        max_uses INTEGER NOT NULL,
+        used_count INTEGER NOT NULL DEFAULT 0,
+        max_cost_cents INTEGER NOT NULL DEFAULT 0,
+        spent_cents INTEGER NOT NULL DEFAULT 0,
+        state_revision INTEGER NOT NULL,
+        artifact_digest TEXT,
+        approved_by TEXT NOT NULL,
+        approval_evidence TEXT NOT NULL,
+        nonce TEXT NOT NULL UNIQUE,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        status TEXT NOT NULL,
+        context_hash TEXT NOT NULL,
+        tools_policy_json TEXT NOT NULL,
+        input_revision INTEGER NOT NULL,
+        output_digest TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS work_orders (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        scope_json TEXT NOT NULL,
+        acceptance_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS builds (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        commit_hash TEXT NOT NULL,
+        artifact_sha256 TEXT,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS test_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        build_id TEXT,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        report_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS defects (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        status TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        regression_build_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS releases (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        build_id TEXT,
+        status TEXT NOT NULL,
+        artifact_sha256 TEXT,
+        approval_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS decision_cards (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        gate TEXT NOT NULL,
+        question TEXT NOT NULL,
+        recommendation TEXT NOT NULL,
+        confidence REAL NOT NULL,
+        strongest_counterargument TEXT NOT NULL,
+        stronger_alternative TEXT,
+        evidence_ids_json TEXT NOT NULL,
+        worst_case TEXT NOT NULL,
+        reversible INTEGER NOT NULL,
+        options_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        response TEXT,
+        created_at TEXT NOT NULL,
+        answered_at TEXT,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS experiments (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        scenario_id TEXT,
+        name TEXT NOT NULL,
+        hypothesis TEXT NOT NULL,
+        target_players TEXT NOT NULL,
+        positive_signal TEXT NOT NULL,
+        negative_signal TEXT NOT NULL,
+        ambiguous_signal TEXT NOT NULL,
+        evidence_kind TEXT NOT NULL DEFAULT 'player_behavior',
+        required_participants INTEGER NOT NULL DEFAULT 2,
+        subject_ids_json TEXT NOT NULL,
+        dependency_ids_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'planned',
+        outcome TEXT,
+        scenario_revision INTEGER,
+        scenario_context_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS observations (
+        id TEXT PRIMARY KEY,
+        experiment_id TEXT NOT NULL,
+        participant TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        elapsed_seconds INTEGER,
+        behavior TEXT NOT NULL,
+        quote TEXT NOT NULL DEFAULT '',
+        signal TEXT NOT NULL,
+        source_kind TEXT NOT NULL DEFAULT 'manual',
+        source_session_id TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_observations_experiment ON observations(experiment_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS microlab_sessions (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        scenario_id TEXT NOT NULL,
+        experiment_id TEXT,
+        preview_revision INTEGER NOT NULL,
+        variant TEXT NOT NULL,
+        prototype_dir TEXT NOT NULL,
+        trace_path TEXT NOT NULL,
+        build_digest TEXT NOT NULL,
+        engine_version TEXT NOT NULL,
+        driver_mode TEXT NOT NULL,
+        lab_kind TEXT NOT NULL DEFAULT 'heat_loop',
+        pid INTEGER,
+        status TEXT NOT NULL DEFAULT 'launched',
+        trace_sha256 TEXT,
+        report_json TEXT,
+        review_json TEXT,
+        screenshots_json TEXT,
+        observation_id TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_microlab_sessions_project ON microlab_sessions(project_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_microlab_sessions_experiment ON microlab_sessions(experiment_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS mechanism_tournaments (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        mechanism_kind TEXT NOT NULL,
+        base_revision INTEGER NOT NULL,
+        required_samples INTEGER NOT NULL DEFAULT 2,
+        max_samples INTEGER NOT NULL DEFAULT 3,
+        order_seed INTEGER NOT NULL DEFAULT 0,
+        practice_required INTEGER NOT NULL DEFAULT 1,
+        reorder_count INTEGER NOT NULL DEFAULT 0,
+        selected_entrant_id TEXT,
+        decision_status TEXT NOT NULL DEFAULT 'pending',
+        promotion_status TEXT NOT NULL DEFAULT 'not_promoted',
+        promoted_revision INTEGER,
+        promoted_at TEXT,
+        rolled_back_at TEXT,
+        comparison_status TEXT NOT NULL DEFAULT 'not_compared',
+        compared_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS tournament_entrants (
+        id TEXT PRIMARY KEY,
+        tournament_id TEXT NOT NULL,
+        candidate_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        simulation_json TEXT NOT NULL,
+        scenario_id TEXT NOT NULL,
+        experiment_id TEXT NOT NULL,
+        proposal_json TEXT NOT NULL,
+        blind_code TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (tournament_id) REFERENCES mechanism_tournaments(id) ON DELETE CASCADE,
+        FOREIGN KEY (scenario_id) REFERENCES scenarios(id) ON DELETE CASCADE,
+        FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_tournament_entrants_tournament ON tournament_entrants(tournament_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS tournament_trials (
+        id TEXT PRIMARY KEY,
+        tournament_id TEXT NOT NULL,
+        entrant_id TEXT NOT NULL,
+        round_index INTEGER NOT NULL,
+        order_index INTEGER NOT NULL,
+        session_id TEXT,
+        launched_at TEXT,
+        is_practice INTEGER NOT NULL DEFAULT 0,
+        fatigue TEXT,
+        familiarity TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (tournament_id) REFERENCES mechanism_tournaments(id) ON DELETE CASCADE,
+        FOREIGN KEY (entrant_id) REFERENCES tournament_entrants(id) ON DELETE CASCADE,
+        UNIQUE (tournament_id, round_index, order_index),
+        UNIQUE (tournament_id, entrant_id, round_index)
+      );
+      CREATE INDEX IF NOT EXISTS idx_tournament_trials_plan ON tournament_trials(tournament_id, round_index, order_index);
+    `);
+    this.ensureColumn("scenarios", "baseline_json", "TEXT NOT NULL DEFAULT '{}'");
+    this.ensureColumn("scenarios", "status", "TEXT NOT NULL DEFAULT 'open'");
+    this.ensureColumn("scenarios", "promoted_revision", "INTEGER");
+    this.ensureColumn("scenarios", "rolled_back_at", "TEXT");
+    this.ensureColumn("evidence", "scenario_id", "TEXT");
+    this.ensureColumn("evidence", "graph_revision", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("experiments", "scenario_revision", "INTEGER");
+    this.ensureColumn("experiments", "scenario_context_json", "TEXT");
+    this.ensureColumn("experiments", "required_participants", "INTEGER NOT NULL DEFAULT 2");
+    this.ensureColumn("observations", "source_kind", "TEXT NOT NULL DEFAULT 'manual'");
+    this.ensureColumn("observations", "source_session_id", "TEXT");
+    this.ensureColumn("microlab_sessions", "pid", "INTEGER");
+    this.ensureColumn("microlab_sessions", "review_json", "TEXT");
+    this.ensureColumn("microlab_sessions", "screenshots_json", "TEXT");
+    this.ensureColumn("microlab_sessions", "lab_kind", "TEXT NOT NULL DEFAULT 'heat_loop'");
+    this.ensureColumn("decision_cards", "tournament_id", "TEXT");
+    this.ensureColumn("mechanism_tournaments", "required_samples", "INTEGER NOT NULL DEFAULT 2");
+    this.ensureColumn("mechanism_tournaments", "max_samples", "INTEGER NOT NULL DEFAULT 3");
+    this.ensureColumn("mechanism_tournaments", "order_seed", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("mechanism_tournaments", "practice_required", "INTEGER NOT NULL DEFAULT 1");
+    this.ensureColumn("mechanism_tournaments", "reorder_count", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("mechanism_tournaments", "selected_entrant_id", "TEXT");
+    this.ensureColumn("mechanism_tournaments", "decision_status", "TEXT NOT NULL DEFAULT 'pending'");
+    this.ensureColumn("mechanism_tournaments", "promotion_status", "TEXT NOT NULL DEFAULT 'not_promoted'");
+    this.ensureColumn("mechanism_tournaments", "promoted_revision", "INTEGER");
+    this.ensureColumn("mechanism_tournaments", "promoted_at", "TEXT");
+    this.ensureColumn("mechanism_tournaments", "rolled_back_at", "TEXT");
+    this.ensureColumn("tournament_entrants", "blind_code", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("tournament_trials", "is_practice", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("tournament_trials", "fatigue", "TEXT");
+    this.ensureColumn("tournament_trials", "familiarity", "TEXT");
+    this.db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_observations_source_session ON observations(source_session_id) WHERE source_session_id IS NOT NULL"
+    );
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((item) => item.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  }
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function parseJson<T>(value: unknown, fallback: T): T {
+  if (typeof value !== "string" || !value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}

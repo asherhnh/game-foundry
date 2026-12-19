@@ -1,0 +1,519 @@
+import { createHash, randomUUID } from "node:crypto";
+import { FoundryDatabase, nowIso, parseJson } from "./database.js";
+import {
+  DesignPatch,
+  DesignPatchSchema,
+  GraphEdge,
+  GraphNode,
+  Project,
+  RuleFinding
+} from "./schema.js";
+import { validateGraph } from "./rules.js";
+
+type NodeRow = {
+  project_id: string;
+  id: string;
+  type: GraphNode["type"];
+  title: string;
+  subtitle: string;
+  status: GraphNode["status"];
+  data_json: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type EdgeRow = {
+  project_id: string;
+  id: string;
+  from_id: string;
+  to_id: string;
+  type: GraphEdge["type"];
+  created_at: string;
+};
+
+type ProjectRow = {
+  id: string;
+  name: string;
+  stage: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type RevisionRow = {
+  project_id: string;
+  revision: number;
+  state_json: string;
+  cause: string;
+  source_id: string;
+  actor: string;
+  created_at: string;
+};
+
+export type GraphState = {
+  project: Project;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+export type GraphRevisionCause = "project.create" | "patch" | "rollback" | "backfill";
+
+export type GraphRevision = {
+  revision: number;
+  cause: GraphRevisionCause;
+  sourceId: string;
+  actor: string;
+  createdAt: string;
+  current: boolean;
+};
+
+export class RevisionConflictError extends Error {
+  constructor(
+    readonly expected: number,
+    readonly actual: number
+  ) {
+    super(`Patch is based on revision ${expected}, but project is at revision ${actual}.`);
+    this.name = "RevisionConflictError";
+  }
+}
+
+export class GraphValidationError extends Error {
+  constructor(readonly findings: RuleFinding[]) {
+    super(`Patch introduces ${findings.length} hard rule violation(s).`);
+    this.name = "GraphValidationError";
+  }
+}
+
+function mapNode(row: NodeRow): GraphNode {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    subtitle: row.subtitle,
+    status: row.status,
+    data: parseJson(row.data_json, {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function mapEdge(row: EdgeRow): GraphEdge {
+  return {
+    id: row.id,
+    from: row.from_id,
+    to: row.to_id,
+    type: row.type,
+    createdAt: row.created_at
+  };
+}
+
+function findingKey(finding: RuleFinding): string {
+  return `${finding.code}:${[...finding.nodeIds].sort().join(",")}`;
+}
+
+export class GraphService {
+  constructor(private readonly database: FoundryDatabase) {
+    for (const project of this.listProjects()) {
+      const existing = this.database.db
+        .prepare("SELECT 1 FROM graph_revisions WHERE project_id = ? AND revision = ?")
+        .get(project.id, project.revision);
+      if (!existing) {
+        this.writeRevisionSnapshot(this.getState(project.id), "backfill", "", "System");
+      }
+    }
+  }
+
+  createProject(name: string, id = `project_${randomUUID().slice(0, 8)}`): Project {
+    const timestamp = nowIso();
+    const project: Project = { id, name, stage: "G0", revision: 1, createdAt: timestamp, updatedAt: timestamp };
+    this.database.transaction(() => {
+      this.database.db
+        .prepare(
+          `INSERT INTO projects(id, name, stage, revision, created_at, updated_at)
+           VALUES (?, ?, 'G0', 1, ?, ?)`
+        )
+        .run(id, name, timestamp, timestamp);
+      this.writeRevisionSnapshot({ project, nodes: [], edges: [] }, "project.create", id, "System", timestamp);
+    });
+    return project;
+  }
+
+  getProject(projectId: string): Project {
+    const row = this.database.db
+      .prepare("SELECT * FROM projects WHERE id = ?")
+      .get(projectId) as ProjectRow | undefined;
+    if (!row) throw new Error(`Unknown project: ${projectId}`);
+    return {
+      id: row.id,
+      name: row.name,
+      stage: row.stage,
+      revision: Number(row.revision),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  listProjects(): Project[] {
+    const rows = this.database.db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as ProjectRow[];
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      stage: row.stage,
+      revision: Number(row.revision),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
+  }
+
+  getNodes(projectId: string): GraphNode[] {
+    const rows = this.database.db
+      .prepare("SELECT * FROM graph_nodes WHERE project_id = ? ORDER BY created_at, id")
+      .all(projectId) as NodeRow[];
+    return rows.map(mapNode);
+  }
+
+  getEdges(projectId: string): GraphEdge[] {
+    const rows = this.database.db
+      .prepare("SELECT * FROM graph_edges WHERE project_id = ? ORDER BY created_at, id")
+      .all(projectId) as EdgeRow[];
+    return rows.map(mapEdge);
+  }
+
+  getState(projectId: string): GraphState {
+    return { project: this.getProject(projectId), nodes: this.getNodes(projectId), edges: this.getEdges(projectId) };
+  }
+
+  previewPatch(projectId: string, rawPatch: unknown): { patch: DesignPatch; state: GraphState; findings: RuleFinding[] } {
+    const state = this.getState(projectId);
+    const patch = DesignPatchSchema.parse(rawPatch);
+    if (patch.baseRevision !== state.project.revision) {
+      throw new RevisionConflictError(patch.baseRevision, state.project.revision);
+    }
+    const next = applyOperations(state.nodes, state.edges, patch);
+    const findings = validateGraph(next.nodes, next.edges);
+    return {
+      patch,
+      state: { project: { ...state.project, revision: state.project.revision + 1 }, ...next },
+      findings
+    };
+  }
+
+  applyPatch(projectId: string, rawPatch: unknown, actor = "Director AI"): GraphState {
+    const before = this.getState(projectId);
+    const patch = DesignPatchSchema.parse(rawPatch);
+    if (patch.baseRevision !== before.project.revision) {
+      throw new RevisionConflictError(patch.baseRevision, before.project.revision);
+    }
+    const beforeHard = new Set(validateGraph(before.nodes, before.edges).filter((f) => f.severity === "hard").map(findingKey));
+    const next = applyOperations(before.nodes, before.edges, patch);
+    const newHard = validateGraph(next.nodes, next.edges)
+      .filter((finding) => finding.severity === "hard" && !beforeHard.has(findingKey(finding)));
+    if (newHard.length) throw new GraphValidationError(newHard);
+
+    return this.database.transaction(() => {
+      const current = this.getProject(projectId);
+      if (current.revision !== patch.baseRevision) {
+        throw new RevisionConflictError(patch.baseRevision, current.revision);
+      }
+      const timestamp = nowIso();
+      for (const operation of patch.operations) {
+        if (operation.kind === "add_node") {
+          this.database.db
+            .prepare(
+              `INSERT INTO graph_nodes(project_id,id,type,title,subtitle,status,data_json,created_at,updated_at)
+               VALUES (?,?,?,?,?, 'active', ?,?,?)`
+            )
+            .run(
+              projectId,
+              operation.node.id,
+              operation.node.type,
+              operation.node.title,
+              operation.node.subtitle,
+              JSON.stringify(operation.node.data),
+              timestamp,
+              timestamp
+            );
+        } else if (operation.kind === "update_node") {
+          const existing = this.database.db
+            .prepare("SELECT * FROM graph_nodes WHERE project_id = ? AND id = ?")
+            .get(projectId, operation.id) as NodeRow | undefined;
+          if (!existing) throw new Error(`Unknown node: ${operation.id}`);
+          const mergedData =
+            operation.data === undefined ? parseJson(existing.data_json, {}) : { ...parseJson(existing.data_json, {}), ...operation.data };
+          this.database.db
+            .prepare(
+              `UPDATE graph_nodes SET title = ?, subtitle = ?, data_json = ?, updated_at = ?
+               WHERE project_id = ? AND id = ?`
+            )
+            .run(
+              operation.title ?? existing.title,
+              operation.subtitle ?? existing.subtitle,
+              JSON.stringify(mergedData),
+              timestamp,
+              projectId,
+              operation.id
+            );
+        } else if (operation.kind === "remove_node") {
+          this.database.db
+            .prepare("DELETE FROM graph_edges WHERE project_id = ? AND (from_id = ? OR to_id = ?)")
+            .run(projectId, operation.id, operation.id);
+          this.database.db
+            .prepare("DELETE FROM graph_nodes WHERE project_id = ? AND id = ?")
+            .run(projectId, operation.id);
+        } else if (operation.kind === "add_edge") {
+          this.database.db
+            .prepare(
+              `INSERT INTO graph_edges(project_id,id,from_id,to_id,type,created_at)
+               VALUES (?,?,?,?,?,?)`
+            )
+            .run(projectId, operation.edge.id, operation.edge.from, operation.edge.to, operation.edge.type, timestamp);
+        } else {
+          this.database.db
+            .prepare("DELETE FROM graph_edges WHERE project_id = ? AND id = ?")
+            .run(projectId, operation.id);
+        }
+      }
+      const nextRevision = current.revision + 1;
+      this.database.db
+        .prepare("UPDATE projects SET revision = ?, updated_at = ? WHERE id = ?")
+        .run(nextRevision, timestamp, projectId);
+      this.appendAudit(projectId, nextRevision, actor, "graph.apply_patch", patch.id, patch, timestamp);
+      const state = this.getState(projectId);
+      this.writeRevisionSnapshot(state, "patch", patch.id, actor, timestamp);
+      return state;
+    });
+  }
+
+  listRevisions(projectId: string, limit = 20): GraphRevision[] {
+    const current = this.getProject(projectId).revision;
+    const rows = this.database.db
+      .prepare("SELECT * FROM graph_revisions WHERE project_id = ? ORDER BY revision DESC LIMIT ?")
+      .all(projectId, limit) as RevisionRow[];
+    return rows.map((row) => ({
+      revision: Number(row.revision),
+      cause: row.cause as GraphRevisionCause,
+      sourceId: row.source_id,
+      actor: row.actor,
+      createdAt: row.created_at,
+      current: Number(row.revision) === current
+    }));
+  }
+
+  rollbackTarget(projectId: string): { currentRevision: number; targetRevision: number } | null {
+    const current = this.getProject(projectId).revision;
+    const row = this.database.db
+      .prepare("SELECT * FROM graph_revisions WHERE project_id = ? AND revision = ?")
+      .get(projectId, current) as RevisionRow | undefined;
+    if (!row) return null;
+    const targetRevision =
+      row.cause === "rollback" ? Number(row.source_id) - 1 : current - 1;
+    if (targetRevision < 2) return null;
+    const target = this.database.db
+      .prepare("SELECT 1 FROM graph_revisions WHERE project_id = ? AND revision = ?")
+      .get(projectId, targetRevision);
+    return target ? { currentRevision: current, targetRevision } : null;
+  }
+
+  rollbackLast(projectId: string, expectedRevision: number, actor = "User via Iteration Lab"): GraphState {
+    const target = this.rollbackTarget(projectId);
+    if (!target) throw new Error("No earlier revision snapshot is available to roll back to.");
+    return this.restoreRevision(projectId, target.targetRevision, expectedRevision, actor);
+  }
+
+  restoreRevision(
+    projectId: string,
+    targetRevision: number,
+    expectedRevision: number,
+    actor = "User via Iteration Lab",
+    reason = "撤销最近的主线改动"
+  ): GraphState {
+    if (!Number.isInteger(targetRevision) || targetRevision < 1) {
+      throw new Error("Rollback target revision must be a positive integer.");
+    }
+    const current = this.getProject(projectId);
+    if (current.revision !== expectedRevision) {
+      throw new RevisionConflictError(expectedRevision, current.revision);
+    }
+    if (targetRevision >= current.revision) {
+      throw new Error("Rollback target must be an earlier revision.");
+    }
+    const row = this.database.db
+      .prepare("SELECT * FROM graph_revisions WHERE project_id = ? AND revision = ?")
+      .get(projectId, targetRevision) as RevisionRow | undefined;
+    if (!row) throw new Error(`Revision snapshot r${targetRevision} is not available.`);
+    const snapshot = parseJson<GraphState | null>(row.state_json, null);
+    if (!snapshot?.nodes || !snapshot.edges) {
+      throw new Error(`Revision snapshot r${targetRevision} is invalid.`);
+    }
+    return this.database.transaction(() => {
+      const timestamp = nowIso();
+      this.database.db.prepare("DELETE FROM graph_edges WHERE project_id = ?").run(projectId);
+      this.database.db.prepare("DELETE FROM graph_nodes WHERE project_id = ?").run(projectId);
+      for (const node of snapshot.nodes) {
+        this.database.db
+          .prepare(
+            `INSERT INTO graph_nodes(project_id,id,type,title,subtitle,status,data_json,created_at,updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?)`
+          )
+          .run(
+            projectId,
+            node.id,
+            node.type,
+            node.title,
+            node.subtitle,
+            node.status,
+            JSON.stringify(node.data),
+            node.createdAt,
+            node.updatedAt
+          );
+      }
+      for (const edge of snapshot.edges) {
+        this.database.db
+          .prepare(
+            `INSERT INTO graph_edges(project_id,id,from_id,to_id,type,created_at)
+             VALUES (?,?,?,?,?,?)`
+          )
+          .run(projectId, edge.id, edge.from, edge.to, edge.type, edge.createdAt);
+      }
+      const nextRevision = current.revision + 1;
+      this.database.db
+        .prepare("UPDATE projects SET revision = ?, updated_at = ? WHERE id = ?")
+        .run(nextRevision, timestamp, projectId);
+      this.database.db
+        .prepare(
+          `UPDATE scenarios
+           SET status = 'rolled_back', rolled_back_at = ?, updated_at = ?
+           WHERE project_id = ? AND status = 'committed'
+             AND promoted_revision IS NOT NULL AND promoted_revision > ? AND promoted_revision <= ?`
+        )
+        .run(timestamp, timestamp, projectId, targetRevision, current.revision);
+      this.database.db
+        .prepare(
+          `UPDATE experiments
+           SET status = 'abandoned', updated_at = ?
+           WHERE project_id = ? AND status IN ('planned', 'running')
+             AND scenario_id IN (
+               SELECT id FROM scenarios
+               WHERE project_id = ? AND status = 'rolled_back' AND rolled_back_at = ?
+             )`
+        )
+        .run(timestamp, projectId, projectId, timestamp);
+      this.database.db
+        .prepare(
+          `UPDATE mechanism_tournaments
+           SET promotion_status = 'rolled_back', rolled_back_at = ?, updated_at = ?
+           WHERE project_id = ? AND promotion_status = 'promoted'
+             AND promoted_revision IS NOT NULL AND promoted_revision > ? AND promoted_revision <= ?`
+        )
+        .run(timestamp, timestamp, projectId, targetRevision, current.revision);
+      const state = this.getState(projectId);
+      this.writeRevisionSnapshot(state, "rollback", String(targetRevision), actor, timestamp);
+      this.appendAudit(
+        projectId,
+        nextRevision,
+        actor,
+        "graph.rollback",
+        `r${targetRevision}`,
+        { targetRevision, supersededRevision: current.revision, reason },
+        timestamp
+      );
+      return state;
+    });
+  }
+
+  private writeRevisionSnapshot(
+    state: GraphState,
+    cause: GraphRevisionCause,
+    sourceId: string,
+    actor: string,
+    createdAt = nowIso()
+  ): void {
+    this.database.db
+      .prepare(
+        `INSERT OR IGNORE INTO graph_revisions(project_id,revision,state_json,cause,source_id,actor,created_at)
+         VALUES (?,?,?,?,?,?,?)`
+      )
+      .run(state.project.id, state.project.revision, JSON.stringify(state), cause, sourceId, actor, createdAt);
+  }
+
+  appendAudit(
+    projectId: string,
+    revision: number,
+    actor: string,
+    command: string,
+    target: string,
+    payload: unknown,
+    createdAt = nowIso()
+  ): void {
+    const previous = this.database.db
+      .prepare("SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1")
+      .get() as { entry_hash: string } | undefined;
+    const prevHash = previous?.entry_hash ?? "GENESIS";
+    const payloadJson = JSON.stringify(payload);
+    const entryHash = createHash("sha256")
+      .update(JSON.stringify({ projectId, revision, actor, command, target, payloadJson, prevHash, createdAt }))
+      .digest("hex");
+    this.database.db
+      .prepare(
+        `INSERT INTO audit_log(project_id,revision,actor,command,target,payload_json,prev_hash,entry_hash,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?)`
+      )
+      .run(projectId, revision, actor, command, target, payloadJson, prevHash, entryHash, createdAt);
+  }
+
+  getAudit(projectId: string, limit = 100): Array<Record<string, unknown>> {
+    return this.database.db
+      .prepare("SELECT * FROM audit_log WHERE project_id = ? ORDER BY seq DESC LIMIT ?")
+      .all(projectId, limit) as Array<Record<string, unknown>>;
+  }
+}
+
+function upsertNode(nodes: GraphNode[], node: GraphNode): void {
+  const index = nodes.findIndex((item) => item.id === node.id);
+  if (index >= 0) nodes[index] = node;
+  else nodes.push(node);
+}
+
+export function applyOperations(nodesIn: GraphNode[], edgesIn: GraphEdge[], patch: DesignPatch): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const nodes = structuredClone(nodesIn);
+  const edges = structuredClone(edgesIn);
+  const timestamp = patch.id;
+  for (const operation of patch.operations) {
+    if (operation.kind === "add_node") {
+      if (nodes.some((node) => node.id === operation.node.id)) {
+        throw new Error(`Node already exists: ${operation.node.id}`);
+      }
+      upsertNode(nodes, {
+        ...operation.node,
+        status: "active",
+        createdAt: timestamp,
+        updatedAt: timestamp
+      });
+    } else if (operation.kind === "update_node") {
+      const existing = nodes.find((node) => node.id === operation.id);
+      if (!existing) throw new Error(`Unknown node: ${operation.id}`);
+      upsertNode(nodes, {
+        ...existing,
+        title: operation.title ?? existing.title,
+        subtitle: operation.subtitle ?? existing.subtitle,
+        data: operation.data ? { ...existing.data, ...operation.data } : existing.data,
+        updatedAt: timestamp
+      });
+    } else if (operation.kind === "remove_node") {
+      const index = nodes.findIndex((node) => node.id === operation.id);
+      if (index >= 0) nodes.splice(index, 1);
+      for (let i = edges.length - 1; i >= 0; i -= 1) {
+        if (edges[i].from === operation.id || edges[i].to === operation.id) edges.splice(i, 1);
+      }
+    } else if (operation.kind === "add_edge") {
+      if (edges.some((edge) => edge.id === operation.edge.id)) {
+        throw new Error(`Edge already exists: ${operation.edge.id}`);
+      }
+      edges.push({ ...operation.edge, createdAt: timestamp });
+    } else {
+      const index = edges.findIndex((edge) => edge.id === operation.id);
+      if (index >= 0) edges.splice(index, 1);
+    }
+  }
+  return { nodes, edges };
+}

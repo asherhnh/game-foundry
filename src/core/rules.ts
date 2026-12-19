@@ -1,0 +1,606 @@
+import {
+  GateEvaluation,
+  GateId,
+  GraphEdge,
+  GraphNode,
+  RULE_PACK_VERSION,
+  RuleFinding
+} from "./schema.js";
+
+export type EvidenceFreshness = {
+  id: string;
+  kind: string;
+  status: string;
+  fresh: boolean;
+  subjectIds: string[];
+};
+
+function finding(
+  code: string,
+  severity: RuleFinding["severity"],
+  title: string,
+  message: string,
+  nodeIds: string[],
+  fix?: string
+): RuleFinding {
+  return { code, severity, title, message, nodeIds, fix };
+}
+
+function hasText(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasSignalList(value: unknown): boolean {
+  return Array.isArray(value) && value.some((item) => hasText(item));
+}
+
+function numeric(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function evidenceSupportsPillar(
+  pillarId: string,
+  evidence: EvidenceFreshness[],
+  edges: GraphEdge[]
+): boolean {
+  const subjects = [...new Set(evidence.flatMap((item) => item.subjectIds))];
+  for (const subject of subjects) {
+    const queue = [subject];
+    const visited = new Set<string>();
+    while (queue.length) {
+      const current = queue.shift()!;
+      if (current === pillarId) return true;
+      if (visited.has(current)) continue;
+      visited.add(current);
+      for (const edge of edges) {
+        if (
+          edge.from === current &&
+          (edge.type === "produces" || edge.type === "supports") &&
+          !visited.has(edge.to)
+        ) {
+          queue.push(edge.to);
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function findDependencyCycles(nodes: GraphNode[], edges: GraphEdge[]): string[][] {
+  const adjacency = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.type !== "depends_on" && edge.type !== "derived_from") continue;
+    const list = adjacency.get(edge.from) ?? [];
+    list.push(edge.to);
+    adjacency.set(edge.from, list);
+  }
+  const state = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const visit = (id: string) => {
+    state.set(id, 1);
+    stack.push(id);
+    for (const next of adjacency.get(id) ?? []) {
+      const s = state.get(next) ?? 0;
+      if (s === 0) {
+        visit(next);
+      } else if (s === 1) {
+        const start = stack.indexOf(next);
+        cycles.push([...stack.slice(start), next]);
+      }
+    }
+    stack.pop();
+    state.set(id, 2);
+  };
+  for (const node of nodes) {
+    if ((state.get(node.id) ?? 0) === 0) visit(node.id);
+  }
+  return cycles;
+}
+
+export function validateGraph(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  evidence: EvidenceFreshness[] = []
+): RuleFinding[] {
+  const findings: RuleFinding[] = [];
+  const nodeIds = new Set(nodes.map((node) => node.id));
+
+  for (const edge of edges) {
+    if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
+      findings.push(
+        finding(
+          "GF-HARD-001",
+          "hard",
+          "关系指向不存在的节点",
+          `${edge.id} 指向缺失节点。`,
+          [edge.from, edge.to],
+          "删除悬空关系或恢复目标节点。"
+        )
+      );
+    }
+  }
+
+  for (const cycle of findDependencyCycles(nodes, edges)) {
+    findings.push(
+      finding(
+        "GF-HARD-002",
+        "hard",
+        "存在循环依赖",
+        `依赖闭环：${cycle.join(" → ")}`,
+        cycle,
+        "断开一条非必要依赖，或将共享部分抽成独立节点。"
+      )
+    );
+  }
+
+  for (const pillar of nodes.filter((node) => node.type === "pillar" && node.status === "active")) {
+    const supported = edges.some((edge) => edge.to === pillar.id && edge.type === "supports");
+    if (!supported) {
+      findings.push(
+        finding(
+          "GF-WARN-101",
+          "warning",
+          "支柱没有可见支撑",
+          `“${pillar.title}”还没有承诺、循环或机制支撑。`,
+          [pillar.id],
+          "添加 supports 关系，或删除该支柱。"
+        )
+      );
+    }
+  }
+
+  for (const assumption of nodes.filter((node) => node.type === "assumption" && node.status === "active")) {
+    const tested = edges.some(
+      (edge) =>
+        edge.to === assumption.id &&
+        edge.type === "derived_from" &&
+        nodes.some((node) => node.id === edge.from && node.type === "experiment")
+    );
+    if (!tested) {
+      findings.push(
+        finding(
+          "GF-WARN-102",
+          "warning",
+          "关键假设没有实验",
+          `“${assumption.title}”尚未转成可验证实验。`,
+          [assumption.id],
+          "创建一个实验，并以 derived_from 连接到该假设。"
+        )
+      );
+    }
+  }
+
+  for (const mechanic of nodes.filter((node) => node.type === "mechanic" && node.status === "active")) {
+    const attached = edges.some(
+      (edge) =>
+        edge.from === mechanic.id &&
+        edge.type === "produces" &&
+        nodes.some((node) => node.id === edge.to && node.type === "loop")
+    );
+    if (!attached) {
+      findings.push(
+        finding(
+          "GF-ADV-201",
+          "advisory",
+          "机制尚未连到核心循环",
+          `“${mechanic.title}”还没有说明它改变哪个玩家循环。`,
+          [mechanic.id],
+          "说明它产生的玩家行为，或标记为候选草案。"
+        )
+      );
+    }
+    if (!hasText(mechanic.data.playerVerb)) {
+      findings.push(
+        finding(
+          "GF-WARN-202",
+          "warning",
+          "机制缺少玩家动词",
+          `“${mechanic.title}”没有写清玩家具体做什么。`,
+          [mechanic.id],
+          "补充 playerVerb，例如“继续攻击还是主动停手”。"
+        )
+      );
+    }
+    if (!hasText(mechanic.data.tension)) {
+      findings.push(
+        finding(
+          "GF-WARN-203",
+          "warning",
+          "机制缺少取舍或压力",
+          `“${mechanic.title}”没有说明玩家在什么之间权衡。`,
+          [mechanic.id],
+          "补充 tension，写清时间、风险、资源或机会成本。"
+        )
+      );
+    }
+    if (!hasText(mechanic.data.feedback)) {
+      findings.push(
+        finding(
+          "GF-WARN-204",
+          "warning",
+          "机制缺少可观察反馈",
+          `“${mechanic.title}”没有写明玩家如何看见、听见或感知结果。`,
+          [mechanic.id],
+          "补充 feedback，使用游戏内预警、动画、音效、震动或状态变化。"
+        )
+      );
+    }
+  }
+
+  const activeMechanics = nodes.filter((node) => node.type === "mechanic" && node.status === "active");
+  if (activeMechanics.length > 7) {
+    findings.push(
+      finding(
+        "GF-WARN-205",
+        "warning",
+        "核心机制数量过载",
+        `当前有 ${activeMechanics.length} 个 active 机制，玩家需要同时理解的选择过多。`,
+        activeMechanics.map((node) => node.id),
+        "将非核心机制降为 draft，或合并成一个更清晰的决策。"
+      )
+    );
+  }
+
+  for (const pillar of nodes.filter((node) => node.type === "pillar" && node.status === "active")) {
+    if (!hasText(pillar.data.observableSignal)) {
+      findings.push(
+        finding(
+          "GF-WARN-206",
+          "warning",
+          "支柱缺少可观察信号",
+          `“${pillar.title}”还只是一个形容词，没有说明玩家会做出什么行为。`,
+          [pillar.id],
+          "补充 observableSignal，例如“玩家在危险阈值前主动停手并愿意重试”。"
+        )
+      );
+    }
+  }
+
+  for (const experiment of nodes.filter((node) => node.type === "experiment" && node.status === "active")) {
+    if (!hasSignalList(experiment.data.signals)) {
+      findings.push(
+        finding(
+          "GF-WARN-207",
+          "warning",
+          "实验没有预先写下信号",
+          `“${experiment.title}”没有通过、失败或模糊行为，观察后容易事后解释。`,
+          [experiment.id],
+          "补充 signals 数组，并在试玩前锁定。"
+        )
+      );
+    }
+  }
+
+  const scopeNodes = nodes.filter((node) => node.type === "constraint" && node.status === "active");
+  const demandEnemies = nodes
+    .filter((node) => node.type === "system" && node.status === "active")
+    .reduce((sum, node) => sum + (numeric(node.data.enemies) ?? numeric(node.data.types) ?? 0), 0);
+  const demandBosses = nodes
+    .filter((node) => node.type === "system" && node.status === "active")
+    .reduce((sum, node) => sum + (numeric(node.data.bosses) ?? 0), 0);
+  const maxEnemies = Math.max(0, ...scopeNodes.map((node) => numeric(node.data.maxEnemies) ?? 0));
+  const maxBosses = Math.max(0, ...scopeNodes.map((node) => numeric(node.data.maxBosses) ?? 0));
+  if (maxEnemies > 0 && demandEnemies > maxEnemies) {
+    findings.push(
+      finding(
+        "GF-HARD-401",
+        "hard",
+        "敌人类型超出范围上限",
+        `系统需求 ${demandEnemies} 类敌人，约束上限为 ${maxEnemies}。`,
+        scopeNodes.map((node) => node.id),
+        "减少敌人类型、复用变体，或明确修改范围上限。"
+      )
+    );
+  }
+  if (maxBosses > 0 && demandBosses > maxBosses) {
+    findings.push(
+      finding(
+        "GF-HARD-402",
+        "hard",
+        "Boss 数量超出范围上限",
+        `系统需求 ${demandBosses} 个 Boss，约束上限为 ${maxBosses}。`,
+        scopeNodes.map((node) => node.id),
+        "减少 Boss 数量或明确修改范围上限。"
+      )
+    );
+  }
+
+  return findings;
+}
+
+export type DesignHealthStatus = "covered" | "thin" | "missing";
+
+export type DesignHealthDimension = {
+  id: string;
+  label: string;
+  question: string;
+  status: DesignHealthStatus;
+  covered: number;
+  total: number;
+  gaps: string[];
+  fix: string;
+};
+
+function coverageStatus(covered: number, total: number): DesignHealthStatus {
+  if (total === 0 || covered === 0) return "missing";
+  return covered === total ? "covered" : "thin";
+}
+
+export function analyzeDesign(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  evidence: EvidenceFreshness[]
+): { dimensions: DesignHealthDimension[]; contentBudget: { enemyTypes: number; enemyCap: number; bosses: number; bossCap: number } } {
+  const mechanics = nodes.filter((node) => node.type === "mechanic" && node.status === "active");
+  const pillars = nodes.filter((node) => node.type === "pillar" && node.status === "active");
+  const experiments = nodes.filter((node) => node.type === "experiment" && node.status === "active");
+  const loops = nodes.filter((node) => node.type === "loop" && node.status === "active");
+  const constraints = nodes.filter((node) => node.type === "constraint" && node.status === "active");
+  const systems = nodes.filter((node) => node.type === "system" && node.status === "active");
+  const validPassed = evidence.filter((item) => item.fresh && item.status === "passed");
+  const isExperimentCovered = (node: GraphNode): boolean =>
+    validPassed.some((item) => {
+      if (item.subjectIds.includes(node.id)) return true;
+      return edges.some(
+        (edge) =>
+          edge.type === "validates" &&
+          ((edge.from === node.id && item.subjectIds.includes(edge.to)) ||
+            (edge.to === node.id && item.subjectIds.includes(edge.from)))
+      );
+    });
+  const validPassedPlayer = validPassed.filter((item) => item.kind === "player_behavior");
+  const enemyTypes = systems.reduce((sum, node) => sum + (numeric(node.data.enemies) ?? numeric(node.data.types) ?? 0), 0);
+  const enemyCap = Math.max(0, ...constraints.map((node) => numeric(node.data.maxEnemies) ?? 0));
+  const bosses = systems.reduce((sum, node) => sum + (numeric(node.data.bosses) ?? 0), 0);
+  const bossCap = Math.max(0, ...constraints.map((node) => numeric(node.data.maxBosses) ?? 0));
+  const hasNumericConstraint = constraints.some((node) => Object.values(node.data).some((value) => numeric(value) !== null));
+  const scopeWithinBudget = hasNumericConstraint && !(enemyCap > 0 && enemyTypes > enemyCap) && !(bossCap > 0 && bosses > bossCap);
+  const dimensions: DesignHealthDimension[] = [
+    {
+      id: "player_verb",
+      label: "玩家动词",
+      question: "玩家具体在反复做什么？",
+      covered: mechanics.filter((node) => hasText(node.data.playerVerb)).length,
+      total: mechanics.length,
+      gaps: mechanics.filter((node) => !hasText(node.data.playerVerb)).map((node) => node.title),
+      fix: "为机制补上 playerVerb。"
+    },
+    {
+      id: "decision_tension",
+      label: "取舍与压力",
+      question: "玩家在什么之间权衡，为什么不能无脑选择？",
+      covered: mechanics.filter((node) => hasText(node.data.tension)).length,
+      total: mechanics.length,
+      gaps: mechanics.filter((node) => !hasText(node.data.tension)).map((node) => node.title),
+      fix: "为机制补上 tension，写清风险、时间或资源代价。"
+    },
+    {
+      id: "feedback_readability",
+      label: "反馈可读性",
+      question: "玩家如何看见、听见或感觉到结果？",
+      covered: mechanics.filter((node) => hasText(node.data.feedback)).length,
+      total: mechanics.length,
+      gaps: mechanics.filter((node) => !hasText(node.data.feedback)).map((node) => node.title),
+      fix: "为机制补上 feedback，使用游戏内预警、动画、音效或状态变化。"
+    },
+    {
+      id: "pillar_observable",
+      label: "支柱可观察",
+      question: "体验目标对应什么玩家行为？",
+      covered: pillars.filter((node) => hasText(node.data.observableSignal)).length,
+      total: pillars.length,
+      gaps: pillars.filter((node) => !hasText(node.data.observableSignal)).map((node) => node.title),
+      fix: "把抽象形容词改写成可观察行为。"
+    },
+    {
+      id: "pacing_variation",
+      label: "节奏变化",
+      question: "体验如何从压迫、释放、变化或累计中形成节奏？",
+      covered: loops.filter((node) => hasText(node.data.pacingPattern)).length,
+      total: loops.length,
+      gaps: loops.filter((node) => !hasText(node.data.pacingPattern)).map((node) => node.title),
+      fix: "为核心循环补上 pacingPattern。"
+    },
+    {
+      id: "experiment_signals",
+      label: "实验信号",
+      question: "试玩前是否锁定了通过、失败和模糊行为？",
+      covered: experiments.filter((node) => hasSignalList(node.data.signals)).length,
+      total: experiments.length,
+      gaps: experiments.filter((node) => !hasSignalList(node.data.signals)).map((node) => node.title),
+      fix: "在观察前写下行为信号。"
+    },
+    {
+      id: "scope_budget",
+      label: "内容成本",
+      question: "系统和内容需求是否仍受范围上限约束？",
+      covered: scopeWithinBudget ? 1 : 0,
+      total: constraints.length ? 1 : 0,
+      gaps: constraints.length
+        ? scopeWithinBudget
+          ? []
+          : [`敌人 ${enemyTypes}/${enemyCap}，Boss ${bosses}/${bossCap}；存在超预算或缺少可比较上限`]
+        : ["缺少带数字上限的 constraint"],
+      fix: "建立敌人、关卡、文本或时长等硬上限，并把需求压回上限内。"
+    },
+    {
+      id: "evidence_coverage",
+      label: "证据覆盖",
+      question: "哪些实验已经产生绑定当前修订的有效证据？",
+      covered: experiments.filter(isExperimentCovered).length,
+      total: experiments.length,
+      gaps: experiments.filter((node) => !isExperimentCovered(node)).map((node) => node.title),
+      fix: "运行对应实验并把有效证据绑定到当前修订。"
+    },
+    {
+      id: "pillar_evidence",
+      label: "支柱证据链",
+      question: "玩家证据是否沿产出与支持关系支撑每个体验支柱？",
+      covered: pillars.filter((pillar) => evidenceSupportsPillar(pillar.id, validPassedPlayer, edges)).length,
+      total: pillars.length,
+      gaps: pillars
+        .filter((pillar) => !evidenceSupportsPillar(pillar.id, validPassedPlayer, edges))
+        .map((pillar) => pillar.title),
+      fix: "为未覆盖支柱建立玩家实验，或修正机制 produces／循环 supports／承诺 supports 的关系链。"
+    }
+  ].map((item) => ({ ...item, status: coverageStatus(item.covered, item.total) }));
+  const contentBudget = {
+    enemyTypes,
+    enemyCap,
+    bosses,
+    bossCap
+  };
+  return { dimensions, contentBudget };
+}
+
+function validEvidence(evidence: EvidenceFreshness[], kinds: string[]): EvidenceFreshness[] {
+  return evidence.filter(
+    (item) => item.fresh && item.status === "passed" && kinds.includes(item.kind)
+  );
+}
+
+export function evaluateGates(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  evidence: EvidenceFreshness[],
+  revision: number
+): GateEvaluation[] {
+  const findings = validateGraph(nodes, edges, evidence);
+  const hard = findings.filter((item) => item.severity === "hard");
+  const warnings = findings.filter((item) => item.severity === "warning");
+  const advisory = findings.filter((item) => item.severity === "advisory");
+  const gates: GateId[] = ["G0", "G1", "G2", "G3", "G4", "G5", "G6"];
+  return gates.map((gate) => {
+    const blockers: RuleFinding[] = [];
+    const evidenceIds: string[] = [];
+    if (gate === "G0") {
+      const required: Array<[string, string]> = [
+        ["charter", "项目宪章"],
+        ["promise", "玩家承诺"],
+        ["pillar", "体验支柱"],
+        ["loop", "核心循环"]
+      ];
+      for (const [type, label] of required) {
+        if (!nodes.some((node) => node.type === type && node.status === "active")) {
+          blockers.push(
+            finding(
+              `GF-G0-${type.toUpperCase()}`,
+              "hard",
+              `缺少${label}`,
+              `G0 需要至少一个有效${label}。`,
+              [],
+              `让 Director 创建${label}节点。`
+            )
+          );
+        }
+      }
+      return {
+        gate,
+        status: blockers.length ? "blocked" : "passed",
+        blockers: [...blockers, ...hard.filter((item) => item.code === "GF-HARD-002")],
+        warnings,
+        evidenceIds,
+        revision,
+        rulePackVersion: RULE_PACK_VERSION,
+        reason: blockers.length ? "项目底线尚未成型。" : "项目宪章、承诺、支柱和核心循环齐全。"
+      };
+    }
+
+    const requiredKinds =
+      gate === "G1"
+        ? ["technical", "player_behavior"]
+        : gate === "G2"
+          ? ["technical", "player_behavior", "echo"]
+          : gate === "G4"
+            ? ["technical", "verifier", "rights"]
+            : gate === "G5"
+              ? ["technical", "verifier", "rights"]
+              : ["technical"];
+    const valid = validEvidence(evidence, requiredKinds);
+    evidenceIds.push(...valid.map((item) => item.id));
+    for (const kind of requiredKinds) {
+      if (!valid.some((item) => item.kind === kind)) {
+        blockers.push(
+          finding(
+            `GF-${gate}-EVIDENCE-${kind.toUpperCase()}`,
+            "hard",
+            `缺少有效 ${kind} 证据`,
+            `${gate} 需要绑定当前修订和环境的 ${kind} 证据。`,
+            [],
+            "运行相应实验或验证，并把证据绑定到当前对象与依赖。"
+          )
+        );
+      }
+    }
+    if (gate === "G1") {
+      const activeExperiments = nodes.filter(
+        (node) => node.type === "experiment" && node.status === "active"
+      );
+      const passedPlayerEvidence = valid.filter((item) => item.kind === "player_behavior");
+      const coveredExperiment = activeExperiments.some((node) =>
+        passedPlayerEvidence.some((item) => {
+          if (item.subjectIds.includes(node.id)) return true;
+          return edges.some(
+            (edge) =>
+              edge.type === "validates" &&
+              ((edge.from === node.id && item.subjectIds.includes(edge.to)) ||
+                (edge.to === node.id && item.subjectIds.includes(edge.from)))
+          );
+        })
+      );
+      if (activeExperiments.length > 0 && !coveredExperiment) {
+        blockers.push(
+          finding(
+            "GF-G1-EXPERIMENT-COVERAGE",
+            "hard",
+            "有效玩家证据没有覆盖任何设计实验",
+            "当前通过的玩家证据只覆盖了其它对象，不能说明意图图中的实验假设已被验证。",
+            activeExperiments.map((node) => node.id),
+            "运行实验图中至少一个与玩家证据主体相连的实验，或在图中修正验证关系。"
+          )
+        );
+      }
+      const activePillars = nodes.filter(
+        (node) => node.type === "pillar" && node.status === "active"
+      );
+      const uncoveredPillars = activePillars.filter(
+        (pillar) => !evidenceSupportsPillar(pillar.id, passedPlayerEvidence, edges)
+      );
+      if (uncoveredPillars.length > 0) {
+        blockers.push(
+          finding(
+            "GF-G1-PILLAR-COVERAGE",
+            "hard",
+            "玩家证据尚未支撑全部体验支柱",
+            `以下支柱没有沿 produces／supports 链连接到当前有效的通过玩家证据：${uncoveredPillars
+              .map((node) => node.title)
+              .join("、")}。`,
+            uncoveredPillars.map((node) => node.id),
+            "为未覆盖支柱建立玩家实验，或修正机制→循环→承诺→支柱的关系链。"
+          )
+        );
+      }
+    }
+    blockers.push(...hard.filter((item) => item.code === "GF-HARD-002"));
+    const status = blockers.length ? "blocked" : warnings.length ? "needs_decision" : "passed";
+    return {
+      gate,
+      status,
+      blockers,
+      warnings,
+      evidenceIds,
+      revision,
+      rulePackVersion: RULE_PACK_VERSION,
+      reason: blockers.length
+        ? "当前修订缺少必须的证据或存在硬冲突。"
+        : warnings.length
+          ? "技术证据齐全，但仍有需要判断的警告。"
+          : "当前规则包未发现阻塞项。"
+    };
+  });
+}
+
+export function actionableFindings(findings: RuleFinding[]): RuleFinding[] {
+  return findings.filter((item) => item.severity !== "advisory");
+}

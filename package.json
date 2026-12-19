@@ -1,0 +1,43 @@
+{
+  "name": "game-foundry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first AI-native game design and production workbench",
+  "scripts": {
+    "dev": "tsx scripts/dev.ts",
+    "dev:server": "tsx src/cli.ts serve",
+    "dev:web": "vite --host 127.0.0.1",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "cli": "tsx src/cli.ts",
+    "doctor": "tsx src/cli.ts doctor",
+    "m0": "tsx src/cli.ts m0",
+    "m0:godot": "tsx scripts/m0-godot.ts",
+    "holdout": "tsx scripts/holdout.ts",
+    "smoke:tournament-ui": "tsx scripts/tournament-ui-smoke.ts",
+    "smoke:pulse-ui": "tsx scripts/pulse-ui-smoke.ts",
+    "launch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows-launcher.ps1",
+    "start": "node dist/cli.js serve"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.25.0"
+}

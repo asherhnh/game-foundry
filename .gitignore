@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.foundry/
+*.db
+*.db-shm
+*.db-wal
+coverage/
+playwright-report/
+test-results/
+.godot/

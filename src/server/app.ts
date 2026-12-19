@@ -1,0 +1,681 @@
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { FoundryRuntime } from "../core/foundry.js";
+import { GraphValidationError, RevisionConflictError } from "../core/graph.js";
+import { analyzeDesign } from "../core/rules.js";
+import { analyzeSimulation } from "../core/simulation.js";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon"
+};
+
+function sendJson(response: ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer"
+  });
+  response.end(body);
+}
+
+async function readJson<T>(request: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 1_000_000) throw new Error("Request body exceeds 1 MB.");
+    chunks.push(buffer);
+  }
+  if (!chunks.length) return {} as T;
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
+}
+
+function isLoopbackHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  const host = hostHeader.split(":")[0].toLowerCase();
+  return host === "127.0.0.1" || host === "localhost";
+}
+
+function allowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const url = new URL(origin);
+    return (
+      (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+      ["4317", "4173"].includes(url.port)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createFoundryServer(
+  runtime: FoundryRuntime,
+  token = randomBytes(32).toString("base64url"),
+  playerTicketTtlMs = 15 * 60 * 1000
+) {
+  const webRoot = path.join(runtime.rootDir, "dist", "web");
+  const playerTickets = new Map<
+    string,
+    {
+      projectId: string;
+      trialId: string;
+      expiresAt: number;
+      status: "issued" | "launched" | "retired";
+    }
+  >();
+
+  const server = createServer(async (request, response) => {
+    const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (!isLoopbackHost(request.headers.host)) {
+      sendJson(response, 403, { error: "Host is not loopback." });
+      return;
+    }
+    if (!allowedOrigin(request.headers.origin)) {
+      sendJson(response, 403, { error: "Origin is not allowed." });
+      return;
+    }
+    response.setHeader(
+      "content-security-policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    );
+
+    try {
+      if (requestUrl.pathname.startsWith("/api/")) {
+        if (requestUrl.pathname === "/api/player/next" || requestUrl.pathname === "/api/player/launch") {
+          const playerToken = request.headers["x-foundry-player-token"];
+          const ticket = typeof playerToken === "string" ? playerTickets.get(playerToken) : undefined;
+          if (!ticket || ticket.expiresAt <= Date.now()) {
+            if (typeof playerToken === "string") playerTickets.delete(playerToken);
+            sendJson(response, 401, { error: "Missing, expired or invalid player ticket." });
+            return;
+          }
+          await handlePlayerApi(runtime, request, response, requestUrl, ticket);
+          return;
+        }
+        if (request.headers["x-foundry-token"] !== token) {
+          sendJson(response, 401, { error: "Missing or invalid local session token." });
+          return;
+        }
+        if (requestUrl.pathname === "/api/player/tickets" && request.method === "POST") {
+          const body = await readJson<{ projectId?: string }>(request);
+          const playerProject = body.projectId ?? runtime.demoProjectId;
+          runtime.graph.getProject(playerProject);
+          const playerTicket = randomBytes(32).toString("base64url");
+          const expiresAt = Date.now() + playerTicketTtlMs;
+          const nextTrial = runtime.tournaments.playerNext(playerProject);
+          if (nextTrial.done || nextTrial.status !== "ready") {
+            throw new Error("No ready player trial is available for a new ticket.");
+          }
+          playerTickets.set(playerTicket, {
+            projectId: playerProject,
+            trialId: nextTrial.trialId,
+            expiresAt,
+            status: "issued"
+          });
+          sendJson(response, 200, {
+            ticket: playerTicket,
+            projectId: playerProject,
+            expiresAt: new Date(expiresAt).toISOString()
+          });
+          return;
+        }
+        await handleApi(runtime, request, response, requestUrl);
+        return;
+      }
+
+      serveStatic(webRoot, requestUrl.pathname, response, requestUrl, token);
+    } catch (error) {
+      if (error instanceof RevisionConflictError) {
+        sendJson(response, 409, { error: error.message, code: "REVISION_CONFLICT", expected: error.expected, actual: error.actual });
+      } else if (error instanceof GraphValidationError) {
+        sendJson(response, 422, { error: error.message, code: "GRAPH_VALIDATION", findings: error.findings });
+      } else {
+        sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  });
+
+  return { server, token };
+}
+
+async function handlePlayerApi(
+  runtime: FoundryRuntime,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  ticket: { projectId: string; trialId: string; expiresAt: number; status: "issued" | "launched" | "retired" }
+): Promise<void> {
+  if (url.pathname === "/api/player/next" && request.method === "GET") {
+    const requestedProject = url.searchParams.get("projectId");
+    if (requestedProject && requestedProject !== ticket.projectId) {
+      sendJson(response, 403, { error: "Player ticket is scoped to another project." });
+      return;
+    }
+    if (ticket.status === "retired") {
+      sendJson(response, 200, { done: true });
+      return;
+    }
+    const next = runtime.tournaments.playerNext(ticket.projectId);
+    if (next.done || next.trialId !== ticket.trialId) {
+      ticket.status = "retired";
+      sendJson(response, 200, { done: true });
+      return;
+    }
+    if (ticket.status === "issued" && next.status !== "ready") {
+      ticket.status = "retired";
+      sendJson(response, 200, { done: true });
+      return;
+    }
+    if (ticket.status === "launched" && next.status !== "in_progress") {
+      ticket.status = "retired";
+      sendJson(response, 200, { done: true });
+      return;
+    }
+    sendJson(response, 200, next);
+    return;
+  }
+  if (url.pathname === "/api/player/launch" && request.method === "POST") {
+    const body = await readJson<{ trialId?: string; projectId?: string }>(request);
+    if (!body.trialId || !body.projectId) throw new Error("trialId and projectId are required.");
+    if (body.projectId !== ticket.projectId) {
+      sendJson(response, 403, { error: "Player ticket is scoped to another project." });
+      return;
+    }
+    if (ticket.status !== "issued") {
+      sendJson(response, 409, { error: "This one-time player ticket has already been used or retired." });
+      return;
+    }
+    if (body.trialId !== ticket.trialId) {
+      sendJson(response, 403, { error: "Player ticket is bound to another trial." });
+      return;
+    }
+    const launched = runtime.tournaments.playerLaunch(body.trialId, ticket.projectId);
+    ticket.status = "launched";
+    sendJson(response, 200, launched);
+    return;
+  }
+  sendJson(response, 404, { error: "Unknown player API route." });
+}
+
+async function handleApi(
+  runtime: FoundryRuntime,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL
+): Promise<void> {
+  const projectId = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+  const screenshotRoute = /^\/api\/labs\/sessions\/([^/]+)\/screenshots\/(start|result)$/.exec(url.pathname);
+  if (screenshotRoute && request.method === "GET") {
+    const screenshotPath = runtime.labs.screenshot(
+      decodeURIComponent(screenshotRoute[1]),
+      screenshotRoute[2] as "start" | "result"
+    );
+    if (!screenshotPath) {
+      sendJson(response, 404, { error: "Screenshot is not available for this session." });
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": "image/png",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    });
+    response.end(readFileSync(screenshotPath));
+    return;
+  }
+  if (url.pathname === "/api/state" && request.method === "GET") {
+    const state = runtime.graph.getState(projectId);
+    const findings = runtime.evidence.gates(projectId);
+    const evidence = runtime.evidence.list(projectId);
+    const mainFreshness = runtime.evidence.freshness(projectId);
+    const fresh = new Map(mainFreshness.map((item) => [item.id, item.fresh]));
+    const designHealth = analyzeDesign(state.nodes, state.edges, mainFreshness);
+    const simulation = analyzeSimulation(state);
+    const scenarios = runtime.iterations.listScenarios(projectId).map((scenario) => ({
+      ...scenario,
+      labStrategy: runtime.labs.strategyForState(scenario.state)
+    }));
+    const freshScenarioEvidence = new Set(
+      scenarios.flatMap((scenario) => scenario.gates.flatMap((gate) => gate.evidenceIds))
+    );
+    sendJson(response, 200, {
+      project: state.project,
+      projects: runtime.graph.listProjects(),
+      nodes: state.nodes,
+      edges: state.edges,
+      gates: findings,
+      evidence: evidence.map((item) => ({
+        ...item,
+        fresh: item.scenarioId ? freshScenarioEvidence.has(item.id) : fresh.get(item.id) ?? false
+      })),
+      jobs: runtime.jobs.list(projectId),
+      grants: runtime.grants.list(projectId),
+      audit: runtime.graph.getAudit(projectId, 30),
+      revisions: runtime.graph.listRevisions(projectId, 20),
+      rollback: runtime.graph.rollbackTarget(projectId),
+      sketches: runtime.iterations.listSketches(projectId),
+      scenarios,
+      experiments: runtime.experiments.list(projectId),
+      labs: runtime.labs.descriptors(state),
+      labSessions: runtime.labs.listSessions(projectId),
+      tournaments: runtime.tournaments.list(projectId),
+      designHealth,
+      simulation,
+      doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() }
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/doctor" && request.method === "GET") {
+    sendJson(response, 200, { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() });
+    return;
+  }
+
+  if (url.pathname === "/api/player/next" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, runtime.tournaments.playerNext(targetProject));
+    return;
+  }
+
+  if (url.pathname === "/api/player/launch" && request.method === "POST") {
+    const body = await readJson<{ trialId?: string; projectId?: string }>(request);
+    if (!body.trialId || !body.projectId) throw new Error("trialId and projectId are required.");
+    sendJson(response, 200, runtime.tournaments.playerLaunch(body.trialId, body.projectId));
+    return;
+  }
+
+  if (url.pathname === "/api/design/propose" && request.method === "POST") {
+    const body = await readJson<{ message?: string; projectId?: string; scenarioId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const message = (body.message ?? "").trim();
+    if (!message) throw new Error("Message is required.");
+    const state = body.scenarioId
+      ? runtime.iterations.getScenario(body.scenarioId).state
+      : runtime.graph.getState(targetProject);
+    const proposal = await runtime.director.propose(
+      message,
+      state,
+      runtime.iterationMemory.snapshot(targetProject, state)
+    );
+    if (body.scenarioId) {
+      sendJson(response, 200, { proposal, previewFindings: [] });
+      return;
+    }
+    const preview = runtime.graph.previewPatch(targetProject, proposal.patch);
+    sendJson(response, 200, { proposal, previewFindings: preview.findings });
+    return;
+  }
+
+  if (url.pathname === "/api/design/preview" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; patch?: unknown }>(request);
+    const preview = runtime.graph.previewPatch(body.projectId ?? runtime.demoProjectId, body.patch);
+    sendJson(response, 200, { findings: preview.findings, previewRevision: preview.state.project.revision });
+    return;
+  }
+
+  if (url.pathname === "/api/design/commit" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; patch?: unknown }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const state = runtime.graph.applyPatch(targetProject, body.patch, "Director AI via Studio");
+    sendJson(response, 200, { state, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/iterations" && request.method === "GET") {
+    sendJson(response, 200, {
+      project: runtime.graph.getProject(projectId),
+      sketches: runtime.iterations.listSketches(projectId),
+      scenarios: runtime.iterations.listScenarios(projectId),
+      gates: runtime.evidence.gates(projectId),
+      evidence: runtime.evidence.list(projectId)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/sketches" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; prompt?: string; proposal?: unknown }>(request);
+    if (!body.prompt || !body.proposal) throw new Error("Prompt and proposal are required.");
+    const sketch = runtime.iterations.saveSketch(
+      body.projectId ?? runtime.demoProjectId,
+      body.prompt,
+      body.proposal as Parameters<typeof runtime.iterations.saveSketch>[2]
+    );
+    sendJson(response, 200, { sketch });
+    return;
+  }
+
+  if (url.pathname === "/api/scenarios" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      name?: string;
+      proposal?: unknown;
+      sketchId?: string;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    if (body.sketchId) {
+      const scenario = runtime.iterations.createScenarioFromSketch(targetProject, body.sketchId, body.name);
+      sendJson(response, 200, { scenario });
+      return;
+    }
+    if (!body.proposal) throw new Error("Proposal or sketchId is required.");
+    const scenario = runtime.iterations.createScenario({
+      projectId: targetProject,
+      name: body.name ?? "未命名推演",
+      proposal: body.proposal as Parameters<typeof runtime.iterations.createScenario>[0]["proposal"]
+    });
+    sendJson(response, 200, { scenario });
+    return;
+  }
+
+  if (url.pathname === "/api/scenarios/layer" && request.method === "POST") {
+    const body = await readJson<{ scenarioId?: string; proposal?: unknown }>(request);
+    if (!body.scenarioId || !body.proposal) throw new Error("scenarioId and proposal are required.");
+    const scenario = runtime.iterations.addLayer(
+      body.scenarioId,
+      body.proposal as Parameters<typeof runtime.iterations.addLayer>[1]
+    );
+    sendJson(response, 200, { scenario });
+    return;
+  }
+
+  if (url.pathname === "/api/scenarios/promote" && request.method === "POST") {
+    const body = await readJson<{ scenarioId?: string }>(request);
+    if (!body.scenarioId) throw new Error("scenarioId is required.");
+    const result = runtime.iterations.promote(body.scenarioId);
+    sendJson(response, 200, { ...result, scenarios: runtime.iterations.listScenarios(result.state.project.id) });
+    return;
+  }
+
+  if (url.pathname === "/api/scenarios/abandon" && request.method === "POST") {
+    const body = await readJson<{ scenarioId?: string }>(request);
+    if (!body.scenarioId) throw new Error("scenarioId is required.");
+    sendJson(response, 200, { scenario: runtime.iterations.abandon(body.scenarioId) });
+    return;
+  }
+
+  if (url.pathname === "/api/revisions/rollback" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; expectedRevision?: number }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    if (!Number.isInteger(body.expectedRevision)) {
+      throw new Error("expectedRevision is required for a safe rollback.");
+    }
+    sendJson(
+      response,
+      200,
+      runtime.iterations.rollbackLast(targetProject, Number(body.expectedRevision))
+    );
+    return;
+  }
+
+  if (url.pathname === "/api/experiments" && request.method === "GET") {
+    sendJson(response, 200, { experiments: runtime.experiments.list(projectId) });
+    return;
+  }
+
+  if (url.pathname === "/api/experiments" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      scenarioId?: string | null;
+      name?: string;
+      hypothesis?: string;
+      targetPlayers?: string;
+      positiveSignal?: string;
+      negativeSignal?: string;
+      ambiguousSignal?: string;
+      evidenceKind?: "technical" | "player_behavior" | "echo" | "rights" | "verifier";
+      requiredParticipants?: number;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    if (!body.name || !body.hypothesis) throw new Error("name and hypothesis are required.");
+    const experiment = runtime.experiments.create({
+      projectId: targetProject,
+      scenarioId: body.scenarioId ?? null,
+      name: body.name,
+      hypothesis: body.hypothesis,
+      targetPlayers: body.targetPlayers ?? "首次接触目标体验的玩家",
+      positiveSignal: body.positiveSignal ?? "无需帮助主动继续、重试或正确执行目标行为",
+      negativeSignal: body.negativeSignal ?? "停顿、误读、放弃或需要主持提示",
+      ambiguousSignal: body.ambiguousSignal ?? "口头说好但行为停止，或结果无法解释",
+      evidenceKind: body.evidenceKind ?? "player_behavior",
+      requiredParticipants: body.requiredParticipants
+    });
+    sendJson(response, 200, { experiment });
+    return;
+  }
+
+  if (url.pathname === "/api/observations" && request.method === "POST") {
+    const body = await readJson<{
+      experimentId?: string;
+      participant?: string;
+      phase?: string;
+      elapsedSeconds?: number | null;
+      behavior?: string;
+      quote?: string;
+      signal?: "positive" | "negative" | "ambiguous";
+    }>(request);
+    if (!body.experimentId || !body.participant || !body.behavior || !body.signal) {
+      throw new Error("experimentId, participant, behavior and signal are required.");
+    }
+    const experiment = runtime.experiments.addObservation({
+      experimentId: body.experimentId,
+      participant: body.participant,
+      phase: body.phase ?? "core_loop",
+      elapsedSeconds: body.elapsedSeconds ?? null,
+      behavior: body.behavior,
+      quote: body.quote ?? "",
+      signal: body.signal
+    });
+    sendJson(response, 200, { experiment });
+    return;
+  }
+
+  if (url.pathname === "/api/experiments/outcome" && request.method === "POST") {
+    const body = await readJson<{ experimentId?: string; outcome?: "passed" | "failed" | "inconclusive" }>(request);
+    if (!body.experimentId || !body.outcome) throw new Error("experimentId and outcome are required.");
+    sendJson(response, 200, {
+      experiment: runtime.experiments.decideOutcome(body.experimentId, body.outcome)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/experiments/next-layer" && request.method === "POST") {
+    const body = await readJson<{ experimentId?: string }>(request);
+    if (!body.experimentId) throw new Error("experimentId is required.");
+    const result = await runtime.experiments.generateNextLayer(body.experimentId);
+    sendJson(response, 200, result);
+    return;
+  }
+
+  const labRoute = /^\/api\/labs\/([^/]+)\/(run-auto|capture-scripted|launch|sessions\/review|sessions\/decide|sessions\/promote)$/.exec(
+    url.pathname
+  );
+  if (labRoute && request.method === "POST") {
+    const labId = decodeURIComponent(labRoute[1]);
+    const action = labRoute[2];
+    const lab = runtime.labs.get(labId);
+    if (action === "run-auto") {
+      const body = await readJson<{ scenarioId?: string; policy?: string }>(request);
+      if (!body.scenarioId) throw new Error("scenarioId is required.");
+      sendJson(response, 200, { run: runtime.labs.runAuto(labId, body.scenarioId, body.policy) });
+      return;
+    }
+    if (action === "capture-scripted") {
+      const body = await readJson<{ experimentId?: string; policy?: string }>(request);
+      if (!body.experimentId) throw new Error("experimentId is required.");
+      sendJson(response, 200, { session: await lab.runScriptedTrace(body.experimentId, body.policy) });
+      return;
+    }
+    if (action === "launch") {
+      const body = await readJson<{ scenarioId?: string; experimentId?: string | null }>(request);
+      if (!body.scenarioId || !body.experimentId) throw new Error("scenarioId and experimentId are required.");
+      const launched = await lab.launchWindow(body.scenarioId, body.experimentId);
+      sendJson(response, 200, { launched, session: launched.session });
+      return;
+    }
+    if (action === "sessions/review") {
+      const body = await readJson<{ sessionId?: string }>(request);
+      if (!body.sessionId) throw new Error("sessionId is required.");
+      sendJson(response, 200, await lab.reviewSession(body.sessionId));
+      return;
+    }
+    if (action === "sessions/decide") {
+      const body = await readJson<{
+        sessionId?: string;
+        decision?: "confirm" | "override";
+        signal?: "positive" | "negative" | "ambiguous";
+      }>(request);
+      if (!body.sessionId || !body.decision) throw new Error("sessionId and decision are required.");
+      sendJson(response, 200, await lab.decideSession(body.sessionId, { decision: body.decision, signal: body.signal }));
+      return;
+    }
+    const body = await readJson<{ sessionId?: string; signal?: "positive" | "negative" | "ambiguous"; quote?: string }>(
+      request
+    );
+    if (!body.sessionId || !body.signal) throw new Error("sessionId and signal are required.");
+    sendJson(response, 200, await lab.promoteSession(body.sessionId, { signal: body.signal, quote: body.quote }));
+    return;
+  }
+
+  if (url.pathname === "/api/mechanisms/search" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; includeSettled?: boolean }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      report: runtime.mechanismSearch.run(runtime.graph.getState(targetProject), {
+        includeSettled: body.includeSettled === true
+      })
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/tournaments" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      mechanismKind?: string | null;
+      maxSurvivors?: number;
+      requiredSamples?: number;
+      maxSamples?: number;
+      orderSeed?: number;
+      practiceRequired?: boolean;
+      includeSettled?: boolean;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      tournament: runtime.tournaments.create({
+        projectId: targetProject,
+        mechanismKind: body.mechanismKind,
+        maxSurvivors: body.maxSurvivors,
+        requiredSamples: body.requiredSamples,
+        maxSamples: body.maxSamples,
+        orderSeed: body.orderSeed,
+        practiceRequired: body.practiceRequired,
+        includeSettled: body.includeSettled
+      })
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/tournaments/evaluate" && request.method === "POST") {
+    const body = await readJson<{ tournamentId?: string }>(request);
+    if (!body.tournamentId) throw new Error("tournamentId is required.");
+    sendJson(response, 200, { tournament: runtime.tournaments.evaluate(body.tournamentId) });
+    return;
+  }
+
+  if (url.pathname === "/api/tournaments/trials/launch" && request.method === "POST") {
+    const body = await readJson<{ trialId?: string }>(request);
+    if (!body.trialId) throw new Error("trialId is required.");
+    sendJson(response, 200, runtime.tournaments.launchTrial(body.trialId));
+    return;
+  }
+
+  if (url.pathname === "/api/tournaments/promote-winner" && request.method === "POST") {
+    const body = await readJson<{ tournamentId?: string }>(request);
+    if (!body.tournamentId) throw new Error("tournamentId is required.");
+    sendJson(response, 200, runtime.tournaments.promoteWinner(body.tournamentId));
+    return;
+  }
+
+  if (url.pathname === "/api/tournaments/trials/context" && request.method === "POST") {
+    const body = await readJson<{
+      trialId?: string;
+      fatigue?: "fresh" | "neutral" | "fatigued" | null;
+      familiarity?: "new" | "familiar" | "fluent" | null;
+    }>(request);
+    if (!body.trialId) throw new Error("trialId is required.");
+    sendJson(
+      response,
+      200,
+      runtime.tournaments.setTrialContext(body.trialId, {
+        fatigue: body.fatigue,
+        familiarity: body.familiarity
+      })
+    );
+    return;
+  }
+
+  if (url.pathname === "/api/decision-cards/respond" && request.method === "POST") {
+    const body = await readJson<{ cardId?: string; optionId?: string }>(request);
+    if (!body.cardId || !body.optionId) throw new Error("cardId and optionId are required.");
+    sendJson(response, 200, { card: runtime.tournaments.respond(body.cardId, body.optionId) });
+    return;
+  }
+
+  if (url.pathname === "/api/jobs/enqueue-example" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; idempotencyKey?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const job = runtime.jobs.enqueue({
+      projectId: targetProject,
+      type: "godot.probe",
+      payload: { note: "Safe probe; real Godot execution requires M0 adapter verification." },
+      idempotencyKey: body.idempotencyKey ?? `probe:${targetProject}:${Date.now()}`,
+      maxAttempts: 1,
+      budgetCents: 0
+    });
+    sendJson(response, 200, { job });
+    return;
+  }
+
+  sendJson(response, 404, { error: "Unknown API route." });
+}
+
+function serveStatic(
+  root: string,
+  pathname: string,
+  response: ServerResponse,
+  requestUrl: URL,
+  adminToken: string
+): void {
+  const normalized = pathname === "/" ? "/index.html" : pathname;
+  const safeRelative = path.normalize(normalized).replace(/^(\.\.[/\\])+/, "");
+  let filePath = path.join(root, safeRelative);
+  if (!existsSync(filePath) || statSync(filePath).isDirectory()) filePath = path.join(root, "index.html");
+  if (!existsSync(filePath)) {
+    response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    response.end("Game Foundry web build is not available. Run `pnpm build` or `pnpm dev`.");
+    return;
+  }
+  const mime = MIME[path.extname(filePath)] ?? "application/octet-stream";
+  response.writeHead(200, { "content-type": mime, "cache-control": filePath.endsWith("index.html") ? "no-store" : "public, max-age=3600" });
+  if (filePath.endsWith("index.html") && requestUrl.searchParams.get("player") !== "1") {
+    const html = readFileSync(filePath, "utf8");
+    response.end(
+      html.replace(
+        "</head>",
+        `    <meta name="foundry-admin-token" content="${adminToken}" />\n  </head>`
+      )
+    );
+    return;
+  }
+  response.end(readFileSync(filePath));
+}

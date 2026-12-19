@@ -1,0 +1,131 @@
+import path from "node:path";
+import { mkdirSync } from "node:fs";
+import { GodotAdapter } from "../adapters/godot.js";
+import { ItchAdapter } from "../adapters/itch.js";
+import { createDirectorGateway, DirectorGateway } from "../agent/director.js";
+import { JobQueue } from "../jobs/queue.js";
+import { Outbox } from "../jobs/outbox.js";
+import { CommandBroker } from "../security/broker.js";
+import { GrantService } from "../security/grants.js";
+import { FoundryDatabase } from "./database.js";
+import { DEMO_PROJECT_ID, seedDemo } from "./demo.js";
+import { BalanceLabService } from "./balance-lab-service.js";
+import { EvidenceService } from "./evidence.js";
+import { GraphService } from "./graph.js";
+import { HOLDOUT_PROJECT_ID, seedHoldout } from "./holdout.js";
+import { IterationService } from "./iteration.js";
+import { IterationMemoryService } from "./iteration-memory.js";
+import { LabRegistry } from "./lab-registry.js";
+import { createDefaultGameMechanismCatalog } from "./mechanism-plugins.js";
+import { MechanismSearchService } from "./mechanism-search.js";
+import { MechanismRegistry } from "../agent/mechanism-adapters.js";
+import { TournamentService } from "./tournament.js";
+import { ExperimentService } from "./experiment.js";
+import { MicroLabService } from "./micro-lab-service.js";
+import { PulseLabService } from "./pulse-lab-service.js";
+import { PULSE_PROJECT_ID, seedPulse } from "./pulse-demo.js";
+
+export type FoundryRuntime = {
+  rootDir: string;
+  dataDir: string;
+  database: FoundryDatabase;
+  graph: GraphService;
+  evidence: EvidenceService;
+  iterations: IterationService;
+  iterationMemory: IterationMemoryService;
+  experiments: ExperimentService;
+  mechanisms: MechanismRegistry;
+  mechanismSearch: MechanismSearchService;
+  tournaments: TournamentService;
+  microlab: MicroLabService;
+  balanceLab: BalanceLabService;
+  pulseLab: PulseLabService;
+  labs: LabRegistry;
+  jobs: JobQueue;
+  outbox: Outbox;
+  grants: GrantService;
+  broker: CommandBroker;
+  godot: GodotAdapter;
+  itch: ItchAdapter;
+  director: DirectorGateway;
+  demoProjectId: string;
+  holdoutProjectId: string;
+  pulseProjectId: string;
+};
+
+export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean; dbPath?: string } = {}): FoundryRuntime {
+  const dataDir = path.join(rootDir, ".foundry");
+  mkdirSync(dataDir, { recursive: true });
+  const database = new FoundryDatabase(options.dbPath ?? path.join(dataDir, "foundry.db"));
+  const graph = new GraphService(database);
+  const evidence = new EvidenceService(database, graph);
+  const iterations = new IterationService(database, graph, evidence);
+  const catalog = createDefaultGameMechanismCatalog();
+  const mechanisms = catalog.mechanisms();
+  const director = createDirectorGateway(mechanisms);
+  const mechanismSearch = new MechanismSearchService(mechanisms, database);
+  const experiments = new ExperimentService(database, graph, evidence, iterations, director);
+  const godot = new GodotAdapter();
+  const labs = LabRegistry.fromPlugins(catalog.plugins, {
+    database,
+    iterations,
+    evidence,
+    godot,
+    rootDir,
+    experiments
+  });
+  const microlab = labs.get("heat_loop") as MicroLabService;
+  const balanceLab = labs.get("jug_puzzle") as BalanceLabService;
+  const pulseLab = labs.get("pulse_timing") as PulseLabService;
+  const tournaments = new TournamentService(
+    database,
+    graph,
+    iterations,
+    experiments,
+    evidence,
+    labs,
+    mechanisms,
+    mechanismSearch
+  );
+  const iterationMemory = new IterationMemoryService(database, evidence, experiments, mechanismSearch);
+  experiments.setMemoryProvider((projectId, state) => iterationMemory.snapshot(projectId, state));
+  const jobs = new JobQueue(database);
+  const outbox = new Outbox(database);
+  outbox.reconcileStartup();
+  jobs.recoverExpired();
+  const grants = new GrantService(database);
+  const broker = new CommandBroker(path.join(dataDir, "workspaces"));
+  mkdirSync(path.join(dataDir, "workspaces"), { recursive: true });
+  if (options.seed !== false) {
+    seedDemo(database, graph, evidence);
+    seedHoldout(database, graph, evidence);
+    seedPulse(database, graph, evidence);
+  }
+  return {
+    rootDir,
+    dataDir,
+    database,
+    graph,
+    evidence,
+    iterations,
+    iterationMemory,
+    experiments,
+    mechanisms,
+    mechanismSearch,
+    tournaments,
+    microlab,
+    balanceLab,
+    pulseLab,
+    labs,
+    jobs,
+    outbox,
+    grants,
+    broker,
+    godot,
+    itch: new ItchAdapter(),
+    director,
+    demoProjectId: DEMO_PROJECT_ID,
+    holdoutProjectId: HOLDOUT_PROJECT_ID,
+    pulseProjectId: PULSE_PROJECT_ID
+  };
+}
