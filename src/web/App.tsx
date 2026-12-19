@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { LabScreenshot } from "./LabScreenshot";
 import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
@@ -16,6 +16,7 @@ import {
   BookOpen,
   Bot,
   Boxes,
+  Calculator,
   Check,
   ChevronDown,
   ChevronRight,
@@ -50,7 +51,9 @@ import {
   X
 } from "lucide-react";
 
-type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "beta" | "evidence" | "release" | "online" | "settings";
+const SystemsStudio = lazy(() => import("./SystemsStudio").then((module) => ({ default: module.SystemsStudio })));
+
+type View = "research" | "studio" | "iterations" | "experiments" | "systems" | "slice" | "production" | "beta" | "evidence" | "release" | "online" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -592,6 +595,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "studio", label: "Director Studio", note: "共创与校验", icon: Compass },
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
+  { id: "systems", label: "Systems & Numbers", note: "定义 · 流图 · 调参", icon: Calculator },
   { id: "slice", label: "Slice Room", note: "G2 垂直切片", icon: Layers3 },
   { id: "production", label: "Production Room", note: "G3 正式生产", icon: Hammer },
   { id: "beta", label: "Beta & RC", note: "G4 验收与候选", icon: ClipboardCheck },
@@ -3310,6 +3314,22 @@ export function App() {
               </div>
             </section>
           </div>
+        )}
+
+        {view === "systems" && state && (
+          <Suspense fallback={<div className="wide-view systems-view"><div className="systems-loading"><Calculator size={18} />正在装载 Systems &amp; Numbers Studio…</div></div>}>
+            <SystemsStudio
+              projectId={state.project.id}
+              projectName={state.project.name}
+              revision={state.project.revision}
+              nodes={state.nodes}
+              evidence={state.evidence}
+              api={api}
+              refresh={refresh}
+              setBusy={setBusy}
+              setError={setError}
+            />
+          </Suspense>
         )}
 
         {view === "slice" && state && (

@@ -36,7 +36,25 @@ export function dependencyDigestForState(
   dependencyIds: string[] = []
 ): string {
   const ids = new Set([...subjectIds, ...dependencyIds]);
-  const nodes = state.nodes.filter((node) => ids.has(node.id));
+  const nodes = state.nodes.filter((node) => ids.has(node.id)).map((node) => {
+    const systemModel = node.data.systemModel;
+    if (!systemModel || typeof systemModel !== "object") return node;
+    const semanticModel = structuredClone(systemModel as {
+      flow?: { nodes?: Array<Record<string, unknown>> };
+    });
+    for (const modelNode of semanticModel.flow?.nodes ?? []) {
+      delete modelNode.x;
+      delete modelNode.y;
+      delete modelNode.color;
+    }
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        systemModel: semanticModel
+      }
+    };
+  });
   const edges = state.edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to));
   return stableHash({ nodes, edges });
 }

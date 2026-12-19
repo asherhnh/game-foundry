@@ -1,6 +1,7 @@
 import { FoundryDatabase } from "./database.js";
 import { EvidenceService, stableHash } from "./evidence.js";
 import { GraphService } from "./graph.js";
+import { createHeatLoopSystemModel } from "./system-model.js";
 
 export const DEMO_PROJECT_ID = "demo_ember";
 
@@ -79,6 +80,7 @@ export function seedDemo(database: FoundryDatabase, graph: GraphService, evidenc
               tension: "输出与失控风险",
               feedback: "热量条变红并发出高频脉冲；释放有爆发动画与音效",
               variant: "active_release",
+              systemModel: createHeatLoopSystemModel(),
               simulation: {
                 kind: "heat_loop",
                 horizon: 18,

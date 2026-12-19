@@ -7,6 +7,14 @@ import { FoundryRuntime } from "../core/foundry.js";
 import { GraphService, GraphValidationError, RevisionConflictError } from "../core/graph.js";
 import { analyzeDesign } from "../core/rules.js";
 import { analyzeSimulation } from "../core/simulation.js";
+import { stableHash } from "../core/evidence.js";
+import {
+  SYSTEM_MODEL_VERSION,
+  SystemModelSchema,
+  runSystemSimulation,
+  systemModelFingerprint,
+  validateSystemModel
+} from "../core/system-model.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -985,6 +993,63 @@ async function handleApi(
     const targetProject = body.projectId ?? runtime.demoProjectId;
     const state = runtime.graph.applyPatch(targetProject, body.patch, "Director AI via Studio");
     sendJson(response, 200, { state, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/systems/evidence" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; nodeId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    if (!body.nodeId) throw new Error("nodeId is required.");
+    const projectState = runtime.graph.getState(targetProject);
+    const node = projectState.nodes.find((item) => item.id === body.nodeId);
+    if (!node?.data.systemModel) throw new Error("该节点没有可验证的系统数值模型。");
+    const model = SystemModelSchema.parse(node.data.systemModel);
+    const diagnostics = validateSystemModel(model);
+    const hardDiagnostics = diagnostics.filter((item) => item.severity === "hard");
+    if (hardDiagnostics.length) {
+      sendJson(response, 400, { error: "系统模型存在硬错误，不能记录为已验证。", diagnostics });
+      return;
+    }
+    const report = runSystemSimulation(model);
+    if (report.completedTicks !== report.requestedTicks || report.diagnostics.some((item) => item.severity === "hard")) {
+      sendJson(response, 400, { error: "数值模拟未完整运行，不能记录为已验证。", report });
+      return;
+    }
+    const fingerprint = systemModelFingerprint(model);
+    const existing = runtime.evidence
+      .list(targetProject)
+      .find(
+        (item) =>
+          item.kind === "technical" &&
+          item.subjectIds.includes(node.id) &&
+          item.report.modelFingerprint === fingerprint &&
+          item.report.simulator === `systems-v${SYSTEM_MODEL_VERSION}`
+      );
+    const evidence =
+      existing ??
+      runtime.evidence.attach(targetProject, {
+        kind: "technical",
+        status: "passed",
+        subjectIds: [node.id],
+        dependencyIds: [node.id],
+        environmentDigest: stableHash({
+          simulator: `systems-v${SYSTEM_MODEL_VERSION}`,
+          modelFingerprint: fingerprint,
+          requestedTicks: model.simulation.ticks
+        }),
+        artifactUri: `foundry://systems/${encodeURIComponent(node.id)}/${fingerprint}/simulation.json`,
+        artifactSha256: stableHash(report),
+        report: {
+          summary: `数值流模拟已完成 ${report.completedTicks}/${report.requestedTicks} 回合；${report.diagnostics.length} 条诊断。`,
+          simulator: `systems-v${SYSTEM_MODEL_VERSION}`,
+          systemNodeId: node.id,
+          modelFingerprint: fingerprint,
+          final: report.final,
+          diagnostics: report.diagnostics,
+          note: report.note
+        }
+      });
+    sendJson(response, 200, { evidence, report, reused: Boolean(existing) });
     return;
   }
 

@@ -3,7 +3,7 @@ import path from "node:path";
 import { DirectorProposal } from "../agent/director.js";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { dependencyDigestForState, EvidenceService, stableHash } from "./evidence.js";
-import { applyOperations, GraphService, GraphState, RevisionConflictError } from "./graph.js";
+import { applyOperations, GraphService, GraphState, RevisionConflictError, validateSystemModels } from "./graph.js";
 import { evaluateGates, validateGraph } from "./rules.js";
 import { DesignPatch, DesignPatchSchema, GateEvaluation } from "./schema.js";
 import { analyzeSimulation, SimulationReport } from "./simulation.js";
@@ -317,7 +317,7 @@ export class IterationService {
         item.dependencyDigest === dependencyDigestForState(state, item.subjectIds, item.dependencyIds),
       subjectIds: item.subjectIds
     }));
-    const findings = validateGraph(state.nodes, state.edges, freshness);
+    const findings = [...validateGraph(state.nodes, state.edges, freshness), ...validateSystemModels(state.nodes)];
     const gates = evaluateGates(state.nodes, state.edges, freshness, previewRevision);
     const mainState = this.graph.getState(row.project_id);
     const gateBefore = Object.fromEntries(this.evidence.gates(row.project_id).map((gate) => [gate.gate, gate.status]));
@@ -381,7 +381,7 @@ export class IterationService {
       fresh: item.dependencyDigest === dependencyDigestForState(state, item.subjectIds, item.dependencyIds),
       subjectIds: item.subjectIds
     }));
-    const findings = validateGraph(state.nodes, state.edges, freshness);
+    const findings = [...validateGraph(state.nodes, state.edges, freshness), ...validateSystemModels(state.nodes)];
     const gates = evaluateGates(
       state.nodes,
       state.edges,

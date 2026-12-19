@@ -11,6 +11,7 @@ import {
   RuleFinding
 } from "./schema.js";
 import { validateGraph } from "./rules.js";
+import { validateSystemModel } from "./system-model.js";
 
 type NodeRow = {
   project_id: string;
@@ -130,6 +131,36 @@ function mapProject(row: ProjectRow): Project {
 
 function findingKey(finding: RuleFinding): string {
   return `${finding.code}:${[...finding.nodeIds].sort().join(",")}`;
+}
+
+export function validateSystemModels(nodes: GraphNode[]): RuleFinding[] {
+  const findings: RuleFinding[] = [];
+  for (const node of nodes) {
+    if (node.data.systemModel === undefined) continue;
+    try {
+      for (const diagnostic of validateSystemModel(node.data.systemModel as never)) {
+        if (diagnostic.severity !== "hard") continue;
+        findings.push({
+          code: diagnostic.code,
+          severity: "hard",
+          title: diagnostic.title,
+          message: diagnostic.message,
+          nodeIds: [node.id],
+          fix: "打开 Systems & Numbers Studio，修复数据定义、公式引用或流图结构后再提交修订。"
+        });
+      }
+    } catch (error) {
+      findings.push({
+        code: "SYS-SCHEMA",
+        severity: "hard",
+        title: "系统数值模型结构无效",
+        message: error instanceof Error ? error.message : String(error),
+        nodeIds: [node.id],
+        fix: "在 Systems & Numbers Studio 重新保存合法的系统模型。"
+      });
+    }
+  }
+  return findings;
 }
 
 export class GraphService {
@@ -480,7 +511,7 @@ export class GraphService {
       throw new RevisionConflictError(patch.baseRevision, state.project.revision);
     }
     const next = applyOperations(state.nodes, state.edges, patch);
-    const findings = validateGraph(next.nodes, next.edges);
+    const findings = [...validateGraph(next.nodes, next.edges), ...validateSystemModels(next.nodes)];
     return {
       patch,
       state: { project: { ...state.project, revision: state.project.revision + 1 }, ...next },
@@ -494,9 +525,13 @@ export class GraphService {
     if (patch.baseRevision !== before.project.revision) {
       throw new RevisionConflictError(patch.baseRevision, before.project.revision);
     }
-    const beforeHard = new Set(validateGraph(before.nodes, before.edges).filter((f) => f.severity === "hard").map(findingKey));
+    const beforeHard = new Set(
+      [...validateGraph(before.nodes, before.edges), ...validateSystemModels(before.nodes)]
+        .filter((f) => f.severity === "hard")
+        .map(findingKey)
+    );
     const next = applyOperations(before.nodes, before.edges, patch);
-    const newHard = validateGraph(next.nodes, next.edges)
+    const newHard = [...validateGraph(next.nodes, next.edges), ...validateSystemModels(next.nodes)]
       .filter((finding) => finding.severity === "hard" && !beforeHard.has(findingKey(finding)));
     if (newHard.length) throw new GraphValidationError(newHard);
 
