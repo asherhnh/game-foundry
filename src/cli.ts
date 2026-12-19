@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createFoundry } from "./core/foundry.js";
 import { createFoundryServer } from "./server/app.js";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 const [command = "doctor", ...args] = process.argv.slice(2);
@@ -70,16 +70,36 @@ try {
     print(await runtime.director.propose(message, state));
   } else if (command === "serve") {
     const port = Number(process.env.FOUNDRY_PORT ?? 4317);
-    const { server, token } = createFoundryServer(runtime);
+    const autoExitWithBrowser = args.includes("--auto-exit-with-browser");
+    let closing = false;
+    let shutdown = () => {};
+    const created = createFoundryServer(
+      runtime,
+      undefined,
+      undefined,
+      autoExitWithBrowser ? () => shutdown() : undefined
+    );
+    const { server, token } = created;
     server.listen(port, "127.0.0.1", () => {
       process.stdout.write(`Game Foundry listening on http://127.0.0.1:${port}\n`);
       process.stdout.write(`Local session token initialized (${token.slice(0, 6)}…)\n`);
     });
-    const shutdown = () => {
+    shutdown = () => {
+      if (closing) return;
+      closing = true;
+      const launcherPidPath = path.join(runtime.dataDir, "launcher.pid");
+      try {
+        if (existsSync(launcherPidPath) && readFileSync(launcherPidPath, "utf8").trim() === String(process.pid)) {
+          unlinkSync(launcherPidPath);
+        }
+      } catch {
+        // Launcher bookkeeping must never block server shutdown.
+      }
       server.close(() => {
         runtime.database.close();
         process.exit(0);
       });
+      setTimeout(() => process.exit(0), 2000).unref();
     };
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

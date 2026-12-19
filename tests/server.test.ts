@@ -54,6 +54,53 @@ test("local server requires session token and exposes real blocked doctor state"
   }
 });
 
+test("workbench lifecycle heartbeat keeps the server alive on reload and triggers auto-exit after the last window closes", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-lifecycle-"));
+  const runtime = createFoundry(root, { seed: true });
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
+  const { server } = createFoundryServer(runtime, "lifecycle-token", undefined, resolveClosed);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const base = `http://127.0.0.1:${address.port}`;
+    const headers = { "content-type": "application/json", "x-foundry-token": "lifecycle-token" };
+    const heartbeat = (clientId: string) =>
+      fetch(`${base}/api/workbench/heartbeat`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ clientId })
+      });
+    const closeWindow = (clientId: string) =>
+      fetch(`${base}/api/workbench/closed`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ clientId })
+      });
+
+    assert.equal((await heartbeat("reload-client")).status, 200);
+    assert.equal((await closeWindow("reload-client")).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal((await heartbeat("reload-client")).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 2800));
+
+    assert.equal((await closeWindow("reload-client")).status, 200);
+    await Promise.race([
+      closed,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("auto-exit callback did not fire")), 6000)
+      )
+    ]);
+  } finally {
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("admin bootstrap is injected only into workbench HTML and player tickets are project-scoped, expiring and non-admin", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "foundry-player-auth-"));
   mkdirSync(path.join(root, "dist", "web"), { recursive: true });

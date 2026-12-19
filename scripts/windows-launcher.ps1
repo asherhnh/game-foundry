@@ -1,7 +1,21 @@
 param(
   [switch]$Stop,
-  [switch]$NoBrowser
+  [switch]$NoBrowser,
+  [switch]$AutoExitWithBrowser
 )
+
+trap {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show(
+      $_.Exception.Message,
+      "Game Foundry failed to start",
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Error
+    ) | Out-Null
+  } catch {}
+  exit 1
+}
 
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -85,8 +99,12 @@ $logDir = Join-Path $dataDir "launcher"
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $stdout = Join-Path $logDir "server.out.log"
 $stderr = Join-Path $logDir "server.err.log"
+$serverArguments = @("dist/cli.js", "serve")
+if ($AutoExitWithBrowser) {
+  $serverArguments += "--auto-exit-with-browser"
+}
 $process = Start-Process -FilePath $nodeCommand.Source `
-  -ArgumentList @("dist/cli.js", "serve") `
+  -ArgumentList $serverArguments `
   -WorkingDirectory $projectRoot `
   -WindowStyle Hidden `
   -RedirectStandardOutput $stdout `

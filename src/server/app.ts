@@ -63,9 +63,12 @@ function allowedOrigin(origin: string | undefined): boolean {
 export function createFoundryServer(
   runtime: FoundryRuntime,
   token = randomBytes(32).toString("base64url"),
-  playerTicketTtlMs = 15 * 60 * 1000
+  playerTicketTtlMs = 15 * 60 * 1000,
+  onBrowserClosed?: () => void
 ) {
   const webRoot = path.join(runtime.rootDir, "dist", "web");
+  const workbenchClients = new Map<string, { lastSeen: number; closed: boolean }>();
+  let browserEverConnected = false;
   const playerTickets = new Map<
     string,
     {
@@ -108,6 +111,22 @@ export function createFoundryServer(
           sendJson(response, 401, { error: "Missing or invalid local session token." });
           return;
         }
+        if (requestUrl.pathname === "/api/workbench/heartbeat" && request.method === "POST") {
+          const body = await readJson<{ clientId?: string }>(request);
+          if (!body.clientId) throw new Error("clientId is required.");
+          workbenchClients.set(body.clientId, { lastSeen: Date.now(), closed: false });
+          browserEverConnected = true;
+          sendJson(response, 200, { ok: true, autoClose: Boolean(onBrowserClosed) });
+          return;
+        }
+        if (requestUrl.pathname === "/api/workbench/closed" && request.method === "POST") {
+          const body = await readJson<{ clientId?: string }>(request);
+          if (!body.clientId) throw new Error("clientId is required.");
+          const client = workbenchClients.get(body.clientId);
+          if (client) client.closed = true;
+          sendJson(response, 200, { ok: true });
+          return;
+        }
         if (requestUrl.pathname === "/api/player/tickets" && request.method === "POST") {
           const body = await readJson<{ projectId?: string }>(request);
           const playerProject = body.projectId ?? runtime.demoProjectId;
@@ -145,6 +164,23 @@ export function createFoundryServer(
         sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
       }
     }
+  });
+  const monitor = onBrowserClosed
+    ? setInterval(() => {
+        const now = Date.now();
+        for (const [id, client] of workbenchClients) {
+          if (now - client.lastSeen > 60_000) workbenchClients.delete(id);
+        }
+        if (!browserEverConnected) return;
+        const active = [...workbenchClients.values()].some(
+          (client) => !client.closed && now - client.lastSeen < 20_000
+        );
+        if (!active && server.listening) onBrowserClosed();
+      }, 2500)
+    : null;
+  monitor?.unref();
+  server.once("close", () => {
+    if (monitor) clearInterval(monitor);
   });
 
   return { server, token };

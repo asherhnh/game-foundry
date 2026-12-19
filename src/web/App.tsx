@@ -611,11 +611,35 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    let heartbeatTimer: number | null = null;
+    let closeWorkbench: (() => void) | null = null;
     async function boot() {
       try {
         const adminToken = document.querySelector<HTMLMetaElement>('meta[name="foundry-admin-token"]')?.content;
         if (!adminToken) throw new Error("Admin bootstrap token is missing. Open the workbench through the local server.");
         tokenRef.current = adminToken;
+        const clientId = crypto.randomUUID();
+        const lifecycleHeaders = { "content-type": "application/json", "x-foundry-token": adminToken };
+        const heartbeat = () => {
+          void fetch("/api/workbench/heartbeat", {
+            method: "POST",
+            headers: lifecycleHeaders,
+            body: JSON.stringify({ clientId }),
+            keepalive: true
+          }).catch(() => undefined);
+        };
+        heartbeat();
+        heartbeatTimer = window.setInterval(heartbeat, 5000);
+        closeWorkbench = () => {
+          if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+          void fetch("/api/workbench/closed", {
+            method: "POST",
+            headers: lifecycleHeaders,
+            body: JSON.stringify({ clientId }),
+            keepalive: true
+          }).catch(() => undefined);
+        };
+        window.addEventListener("pagehide", closeWorkbench);
         const next = await fetch("/api/state", { headers: { "x-foundry-token": adminToken } }).then((response) => {
           if (!response.ok) throw new Error("Unable to load project state.");
           return response.json() as Promise<StatePayload>;
@@ -631,6 +655,8 @@ export function App() {
     void boot();
     return () => {
       active = false;
+      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+      if (closeWorkbench) window.removeEventListener("pagehide", closeWorkbench);
     };
   }, []);
 

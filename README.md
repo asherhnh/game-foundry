@@ -189,9 +189,9 @@ Requires Node.js 24+ and pnpm.
 
 ### Windows one-click launcher
 
-Double-click `outputs/启动 Game Foundry.cmd`. It installs dependencies on first launch if needed, builds, starts the local server in the background, waits until `127.0.0.1:4317` is ready and opens the browser. A second double-click reuses the running server. Use `outputs/停止 Game Foundry.cmd` to stop only the launcher-managed Node process.
+Double-click `outputs/启动 Game Foundry.vbs`. It runs without a console window, installs dependencies on first launch if needed, builds, starts the local server in the background, waits until `127.0.0.1:4317` is ready and opens the browser. A second double-click reuses the running server. Close the Game Foundry workbench browser window and the launcher-managed Node process exits automatically after its heartbeat expires; no separate stop file is required.
 
-The same launchers also live inside the project root. The operator-facing manual integrated into the Feishu SOP is available at [docs/平台使用说明书.md](docs/平台使用说明书.md).
+The same launcher also lives inside the project root. The operator-facing manual integrated into the Feishu SOP is available at [docs/平台使用说明书.md](docs/平台使用说明书.md).
 
 ```powershell
 pnpm install
