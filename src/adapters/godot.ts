@@ -62,7 +62,16 @@ export class GodotAdapter {
     const matchesPin = Boolean(version && version.includes(stableNeedle));
     const templateRoot = path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "Godot", "export_templates");
     const templateVersion = version?.split(".").slice(0, 3).join(".") + ".stable";
-    const exportTemplatesPresent = existsSync(path.join(templateRoot, templateVersion));
+    const templateDir = path.join(templateRoot, templateVersion);
+    const requiredTemplates = [
+      "windows_release_x86_64.exe",
+      "windows_release_x86_64_console.exe",
+      "windows_debug_x86_64.exe",
+      "windows_debug_x86_64_console.exe"
+    ];
+    const exportTemplatesPresent =
+      existsSync(path.join(templateDir, "version.txt")) &&
+      requiredTemplates.every((name) => existsSync(path.join(templateDir, name)));
     return {
       name: "Godot 4 + GdUnit4",
       available: true,

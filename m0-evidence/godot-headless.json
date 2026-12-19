@@ -1,15 +1,15 @@
 {
   "kind": "godot-headless-fixture",
   "status": "passed",
-  "createdAt": "2026-12-19T13:02:04.693Z",
-  "enginePath": "<local Godot 4.7.2 executable>",
+  "createdAt": "2026-12-19T18:34:58.091Z",
+  "enginePath": "C:\\Users\\hanes\\Desktop\\Godot_v4.7.2-stable_win64.exe",
   "engineVersion": "4.7.2.stable.official.ed1daf0bf",
   "engineSha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424",
-  "fixture": "fixtures/godot-smoke",
+  "fixture": "D:\\Codex\\2026-12-19\\ai\\outputs\\game-foundry\\fixtures\\godot-smoke",
   "fixtureSha256": {
     "project.godot": "d2606b5cce6a7063581edc82b312ae5dc9aa6049d4c503e0e71f78a3a5e8e6c6",
     "main.tscn": "073085956cb847979f9ddd2afd0e38a09d08072b8b99b8c2a4c10225ca59e145",
-    "main.gd": "982934496bdb618579491001b938cf7b95ae223ca7909f93f5620631f4d4025d"
+    "main.gd": "a982466f555dfa37260057f0c9d1678ff6eb1112805ca19db5e827eaab5c4228"
   },
   "importExitCode": 0,
   "runExitCode": 0,

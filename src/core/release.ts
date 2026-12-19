@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { GodotAdapter, GodotDoctor } from "../adapters/godot.js";
-import { ItchAdapter, ItchDoctor } from "../adapters/itch.js";
+import { ItchAdapter, ItchDoctor, normalizeItchTarget } from "../adapters/itch.js";
 import { CommandBroker } from "../security/broker.js";
 import { BetaService } from "./beta.js";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
@@ -222,13 +222,18 @@ export class LocalReleaseToolkit implements ReleaseToolkit {
     }
     const staging = path.join(input.outputRoot, "export-source");
     const packageDir = path.join(input.outputRoot, "package");
+    rmSync(staging, { recursive: true, force: true });
+    rmSync(packageDir, { recursive: true, force: true });
     mkdirSync(input.outputRoot, { recursive: true });
-    cpSync(input.sourceGameDir, staging, { recursive: true });
+    cpSync(input.sourceGameDir, staging, {
+      recursive: true,
+      filter: (source) => !['.godot', '.git'].includes(path.basename(source))
+    });
     const presetPath = path.join(staging, "export_presets.cfg");
     if (!existsSync(presetPath)) {
       writeFileSync(
         presetPath,
-        `[preset.0]\n\nname="Windows Desktop"\nplatform="Windows Desktop"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\nbinary_format/embed_pck=true\ntexture_format/s3tc_bptc=true\ntexture_format/etc2_astc=false\n`,
+`[preset.0]\n\nname="Windows Desktop"\nplatform="Windows Desktop"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter="addons/gdUnit4/*,tests/*,reports/*"\nexport_path=""\n\n[preset.0.options]\n\nbinary_format/embed_pck=true\nbinary_format/architecture="x86_64"\ntexture_format/s3tc_bptc=true\ntexture_format/etc2_astc=false\n`,
         "utf8"
       );
     }
@@ -311,7 +316,7 @@ export class LocalReleaseToolkit implements ReleaseToolkit {
   private target(): string {
     const root = process.env.FOUNDRY_ITCH_TARGET;
     if (!root) throw new Error("未配置 FOUNDRY_ITCH_TARGET。");
-    return root.includes(":") ? root : `${root}:windows`;
+    return normalizeItchTarget(root);
   }
 
   async publish(input: { workspaceRoot: string; releaseId: string; version: string; packageDir: string }): Promise<PublishResult> {
@@ -323,7 +328,14 @@ export class LocalReleaseToolkit implements ReleaseToolkit {
     try {
       const run = await broker.run({
         command: doctor.path,
-        args: ["push", input.packageDir, this.target(), "--userversion", input.version],
+        args: [
+          ...(process.env.FOUNDRY_BUTLER_IDENTITY ? ["--identity", process.env.FOUNDRY_BUTLER_IDENTITY] : []),
+          "push",
+          input.packageDir,
+          this.target(),
+          "--userversion",
+          input.version
+        ],
         cwd: input.workspaceRoot,
         allowedCommands: [doctor.path],
         envAllowlist: ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA"],
@@ -348,7 +360,11 @@ export class LocalReleaseToolkit implements ReleaseToolkit {
     try {
       const run = await broker.run({
         command: doctor.path,
-        args: ["status", this.target()],
+        args: [
+          ...(process.env.FOUNDRY_BUTLER_IDENTITY ? ["--identity", process.env.FOUNDRY_BUTLER_IDENTITY] : []),
+          "status",
+          this.target()
+        ],
         cwd: input.workspaceRoot,
         allowedCommands: [doctor.path],
         envAllowlist: ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA"],

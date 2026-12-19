@@ -1,0 +1,86 @@
+{
+  "kind": "real-window-scripted-input",
+  "status": "passed",
+  "createdAt": "2026-12-19T18:34:18.951Z",
+  "enginePath": "C:\\Users\\hanes\\Desktop\\Godot_v4.7.2-stable_win64.exe",
+  "engineVersion": "4.7.2.stable.official.ed1daf0bf",
+  "engineSha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424",
+  "fixtureInputs": {
+    "project.godot": "d2606b5cce6a7063581edc82b312ae5dc9aa6049d4c503e0e71f78a3a5e8e6c6",
+    "main.tscn": "073085956cb847979f9ddd2afd0e38a09d08072b8b99b8c2a4c10225ca59e145",
+    "main.gd": "a982466f555dfa37260057f0c9d1678ff6eb1112805ca19db5e827eaab5c4228"
+  },
+  "movie": {
+    "exitCode": 0,
+    "display": "Windows",
+    "renderer": "gl_compatibility",
+    "recording": {
+      "path": "m0-evidence/window-spike/movie/recording.avi",
+      "bytes": 978364,
+      "sha256": "f6b547f1db7c5100e311eed872216561dc6979bf9fb3fcd30d9b3af8988d136b"
+    },
+    "ffprobe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video",
+          "width": 640,
+          "height": 360,
+          "r_frame_rate": "30/1",
+          "nb_frames": "60"
+        },
+        {
+          "codec_name": "pcm_s16le",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "nb_frames": "96000"
+        }
+      ],
+      "format": {
+        "duration": "2.000000",
+        "size": "978364"
+      }
+    },
+    "stdout": "Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org\r\nOpenGL API 3.3.0 NVIDIA 621.47 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 5090 Laptop GPU\r\n\r\nMovie Maker mode enabled, recording movie in 640×360 @ 30 FPS...\r\nFOUNDRY_WINDOW_READY display=Windows renderer=gl_compatibility size=(640, 360)\r\nFOUNDRY_WINDOW_INPUT_OK\r\nFOUNDRY_WINDOW_SAVE_OK\r\nFOUNDRY_WINDOW_PASS\r\n--------------------------------------------------------------------------------\r\nDone recording movie at path: D:\\Codex\\2026-12-19\\ai\\outputs\\game-foundry\\m0-evidence\\window-spike\\movie\\recording.avi\r\n60 frames at 30 FPS (movie length: 00:00:02:00), recorded in 00:00:00 (200% of real-time speed).\r\nCPU render time: 0.01 seconds (average: 0.13 ms/frame)\r\nGPU render time: 0.01 seconds (average: 0.09 ms/frame)\r\nEncoding time: 0.06 seconds (average: 1.04 ms/frame)\r\n--------------------------------------------------------------------------------\r\n\n"
+  },
+  "realtime": {
+    "exitCode": 0,
+    "display": "Windows",
+    "renderer": "gl_compatibility",
+    "screenshot": {
+      "path": "m0-evidence/window-spike/realtime/window.png",
+      "bytes": 3005,
+      "sha256": "a8afaeed210b6b7f1e835794ccd7d4b093a43414cfd6e3c12831ec52dc8dca62"
+    },
+    "save": {
+      "frames": 60,
+      "inputSeen": true,
+      "playerX": 240,
+      "scriptedKey": "Space"
+    },
+    "performance": {
+      "avgFrameUsec": 15912,
+      "displayServer": "Windows",
+      "engineFps": 37,
+      "frames": 60,
+      "maxFrameUsec": 16833,
+      "movieMakerEnabled": false,
+      "p95FrameUsec": 16689,
+      "sampleCount": 60
+    },
+    "stdout": "Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org\r\nOpenGL API 3.3.0 NVIDIA 621.47 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 5090 Laptop GPU\r\n\r\nFOUNDRY_WINDOW_READY display=Windows renderer=gl_compatibility size=(640, 360)\r\nFOUNDRY_WINDOW_INPUT_OK\r\nFOUNDRY_WINDOW_SAVE_OK\r\nFOUNDRY_WINDOW_PASS\r\n\n"
+  },
+  "checks": {
+    "movieMarker": true,
+    "probeOk": true,
+    "screenshotIsPng": true,
+    "scriptedInputChangedState": true,
+    "performanceOk": true
+  },
+  "limitations": [
+    "The AVI is rendered by Godot Movie Maker under the real Windows GL Compatibility renderer.",
+    "Realtime performance is measured in a separate interactive-window run; it is toolchain evidence, not evidence that a game is fun."
+  ]
+}

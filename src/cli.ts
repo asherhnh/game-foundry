@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { createFoundry } from "./core/foundry.js";
+import { doctorVerdict } from "./core/doctor.js";
+import { evaluateM0, M0Evidence } from "./core/m0.js";
 import { createFoundryServer } from "./server/app.js";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
@@ -13,49 +16,37 @@ function print(value: unknown): void {
 
 try {
   if (command === "doctor") {
+    const godot = runtime.godot.doctor();
+    const itch = runtime.itch.doctor();
     print({
       node: process.version,
-      godot: runtime.godot.doctor(),
-      itch: runtime.itch.doctor(),
+      godot,
+      itch,
       database: runtime.database.filePath,
-      verdict:
-        runtime.godot.doctor().available && runtime.itch.doctor().available
-          ? "ready-for-m0-spike"
-          : "blocked-missing-external-tools",
-      note: "Missing Godot/Butler keeps real engine and release spikes blocked. Fixture evidence cannot pass gates."
+      verdict: doctorVerdict(godot, itch),
+      note: "Only a pinned Godot, complete Windows export templates, Butler and a prepared itch target with credentials yield ready-for-m0-spike. Fixture evidence cannot pass gates."
     });
   } else if (command === "m0") {
     const godot = runtime.godot.doctor();
     const itch = runtime.itch.doctor();
-    const evidencePath = path.join(process.cwd(), "m0-evidence", "godot-headless.json");
-    const headlessEvidence = existsSync(evidencePath)
-      ? JSON.parse(readFileSync(evidencePath, "utf8")) as { status?: string; engineVersion?: string; createdAt?: string }
-      : null;
-    print({
-      spike: "M0",
-      overall: "blocked",
-      checks: [
-        {
-          id: "engine-pin",
-          status: godot.available && godot.matchesPin ? "passed" : "blocked",
-          detail: godot.available ? `${godot.path} · ${godot.version} · pinned ${godot.pinnedVersion}` : godot.detail
-        },
-        {
-          id: "godot-headless-fixture",
-          status: headlessEvidence?.status === "passed" ? "passed" : "blocked",
-          detail: headlessEvidence?.status === "passed"
-            ? `Real Godot headless fixture passed at ${headlessEvidence.createdAt ?? "unknown time"} on ${headlessEvidence.engineVersion ?? godot.version}.`
-            : "Run `pnpm run m0:godot` after pinning the engine."
-        },
-        { id: "gdunit4-headless", status: "blocked", detail: "Vendored GdUnit4 suite and real Godot run are not yet present." },
-        { id: "real-window-evidence", status: "blocked", detail: "No real rendered window, input replay, screenshot, recording, performance or save evidence yet." },
-        { id: "windows-export-clean-machine", status: "blocked", detail: "Matching export templates and clean-directory exported build are not yet verified." },
-        { id: "itch-butler-unlisted", status: itch.available && !itch.dryRunOnly ? "ready-for-manual-go" : "blocked", detail: itch.detail },
-        { id: "worker-os-isolation", status: "blocked", detail: "Command Broker/path jail implemented; low-privilege Windows OS sandbox and default-no-network enforcement still require verification." },
-        { id: "job-recovery-kernel", status: "implemented-tested", detail: "Idempotency, lease, unknown_outcome and Outbox startup reconciliation are covered by automated tests." }
-      ],
-      note: "Platform kernel and UI may be developed as a slice, but real Godot production/public release must stay blocked until every M0 item passes."
-    });
+    const evidence = (name: string): M0Evidence =>
+      existsSync(path.join(process.cwd(), "m0-evidence", name))
+        ? JSON.parse(readFileSync(path.join(process.cwd(), "m0-evidence", name), "utf8")) as M0Evidence
+        : null;
+    const currentEngineSha256 =
+      godot.path && existsSync(godot.path) ? createHash("sha256").update(readFileSync(godot.path)).digest("hex") : null;
+    print(
+      evaluateM0({
+        godot,
+        itch,
+        currentEngineSha256,
+        headless: evidence("godot-headless.json"),
+        gdunit: evidence("gdunit4-headless.json"),
+        window: evidence("window.json"),
+        exportEvidence: evidence("windows-export.json"),
+        itchPublish: evidence("itch-publish.json")
+      })
+    );
   } else if (command === "state") {
     const projectId = args[0] ?? runtime.demoProjectId;
     print({

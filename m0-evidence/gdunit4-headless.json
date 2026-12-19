@@ -1,0 +1,35 @@
+{
+  "kind": "gdunit4-headless",
+  "status": "passed",
+  "createdAt": "2026-12-19T18:35:03.357Z",
+  "enginePath": "C:\\Users\\hanes\\Desktop\\Godot_v4.7.2-stable_win64.exe",
+  "engineVersion": "4.7.2.stable.official.ed1daf0bf",
+  "engineSha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424",
+  "framework": "GdUnit4",
+  "frameworkVersion": "6.2.3",
+  "frameworkSource": "https://github.com/godot-gdunit-labs/gdUnit4/tree/v6.2.3",
+  "frameworkTreeSha256": "1c8ca6c20350827ddb72eca3e4c39e09b782dadc8a7de6ec528dfb7bd5ee76a4",
+  "fixture": "fixtures/godot-smoke",
+  "fixtureInputs": {
+    "project.godot": "d2606b5cce6a7063581edc82b312ae5dc9aa6049d4c503e0e71f78a3a5e8e6c6",
+    "main.tscn": "073085956cb847979f9ddd2afd0e38a09d08072b8b99b8c2a4c10225ca59e145",
+    "main.gd": "a982466f555dfa37260057f0c9d1678ff6eb1112805ca19db5e827eaab5c4228",
+    "tests/test_smoke.gd": "68badccb8ac446aead931297df457328d9868891543dca06e0846fe593971cc4"
+  },
+  "importExitCode": 0,
+  "runExitCode": 0,
+  "summary": [
+    "res://tests/test_smoke.gd > test_smoke_arithmetic PASSED 1ms",
+    "res://tests/test_smoke.gd > test_smoke_scene_contract PASSED 6ms",
+    "Statistics: 2 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 16ms",
+    "Overall Summary: 2 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |",
+    "Executed test suites: (1/1)",
+    "Executed test cases : (2/2)",
+    "Exit code: 0"
+  ],
+  "output": "Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org\r\n\r\n\r\n--------------------------------------------------------------------------------------------------\r\nGdUnit4 Comandline Tool\r\n--------------------------------------------------------------------------------------------------\r\nDisabled fail fast!\r\nSet write reports to D:/Codex/2026-12-19/ai/outputs/game-foundry/fixtures/godot-smoke/reports\r\n\r\nHeadless mode is ignored by option '--ignoreHeadlessMode'\"\r\n\r\nPlease note that tests that use UI interaction do not work correctly in headless mode.\r\nGodot 'InputEvents' are not transported by the Godot engine in headless mode and therefore\r\nhave no effect in the test!\r\n\r\nScanning for test suites in: res://tests\r\nInstalling GdUnit4 session system hooks.\r\nSession hook 'GdUnitHtmlTestReporter' installed.\r\nSession hook 'GdUnitXMLTestReporter' installed.\r\nRun Test Suite: res://tests/test_smoke.gd\r\n  res://tests/test_smoke.gd > test_smoke_arithmetic STARTED\r\n  res://tests/test_smoke.gd > test_smoke_arithmetic PASSED 1ms\r\n\r\n  res://tests/test_smoke.gd > test_smoke_scene_contract STARTED\r\n  res://tests/test_smoke.gd > test_smoke_scene_contract PASSED 6ms\r\n\r\nStatistics: 2 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 16ms\r\n\r\n\r\nOverall Summary: 2 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |\r\nExecuted test suites: (1/1)\r\nExecuted test cases : (2/2)\r\nTotal execution time: 16ms\r\n Open XML Report at: file:///D:/Codex/2026-12-19/ai/outputs/game-foundry/fixtures/godot-smoke/reports/report_7/results.xml\r\nOpen HTML Report at: file:///D:/Codex/2026-12-19/ai/outputs/game-foundry/fixtures/godot-smoke/reports/report_7/index.html\r\nExit code: 0\r\nRun dispose test resources",
+  "limitations": [
+    "This proves the pinned GdUnit4 CLI runner executes real headless tests.",
+    "It is not windowed input, rendered experience, release, or player evidence."
+  ]
+}

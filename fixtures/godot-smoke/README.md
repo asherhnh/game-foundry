@@ -1,6 +1,6 @@
 # M0 Godot fixture
 
-This fixture is intentionally tiny. It is not evidence that Godot, rendering, tests or export work.
+This fixture is intentionally tiny. It is a tool-chain probe, not a game or experience-evidence substitute.
 
 The M0 spike must:
 
@@ -10,4 +10,6 @@ The M0 spike must:
 4. export Windows from the command line and verify the exported build in a clean directory;
 5. hash the binary, export templates, project inputs and output build.
 
-Until those runs exist, the associated evidence remains `not_run` and gates remain blocked.
+Each claim is accepted only when the matching `m0-evidence` record exists and still matches the pinned engine and template hashes.
+
+GdUnit4 is vendored from the official `godot-gdunit-labs/gdUnit4` tag `v6.2.3` under its MIT license in `addons/gdUnit4/LICENSE`.

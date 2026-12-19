@@ -1,4 +1,16 @@
 import { ToolStatus, locateExecutable, readVersion } from "./tools.js";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export function normalizeItchTarget(rootInput: string): string {
+  const root = rootInput.trim().replace(/\/+$/, "");
+  if (!root) throw new Error("FOUNDRY_ITCH_TARGET 不能为空。");
+  if (/^https?:\/\//i.test(root)) {
+    return root.endsWith(":windows") ? root : `${root}:windows`;
+  }
+  return root.includes(":") ? root : `${root}:windows`;
+}
 
 export type ItchDoctor = ToolStatus & {
   channel: "windows";
@@ -11,8 +23,13 @@ export type ItchDoctor = ToolStatus & {
 export class ItchAdapter {
   doctor(): ItchDoctor {
     const located = locateExecutable(["butler"], ["FOUNDRY_BUTLER_BIN", "BUTLER_BIN"]);
-    const credentialsPresent = Boolean(process.env.BUTLER_API_KEY);
-    const pagePrepared = process.env.FOUNDRY_ITCH_TARGET !== undefined;
+    const defaultIdentity = path.join(os.homedir(), ".config", "itch", "butler_creds");
+    const configuredIdentity = process.env.FOUNDRY_BUTLER_IDENTITY?.trim();
+    const credentialsPresent =
+      Boolean(process.env.BUTLER_API_KEY?.trim()) ||
+      Boolean(configuredIdentity && existsSync(configuredIdentity)) ||
+      existsSync(defaultIdentity);
+    const pagePrepared = Boolean(process.env.FOUNDRY_ITCH_TARGET?.trim());
     if (!located.path) {
       return {
         name: "itch.io / Butler",

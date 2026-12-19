@@ -8,4 +8,8 @@ workspaces/
 coverage/
 playwright-report/
 test-results/
+m0-evidence/export-spike/
+m0-evidence/window-spike/
+/m0-evidence/itch-publish.json
+/fixtures/godot-smoke/reports/
 .godot/

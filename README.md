@@ -18,7 +18,7 @@ Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部�
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
 - 每次输入都必须改变推演、实验、任务、证据、门禁或下一动作；否则不写。
-- 当前阶段聚焦核心设计与迭代；公开发布、商店、线上运营按计划后置。
+- R0–G6 控制面已落地；真实无头测试、GdUnit4、Windows 渲染输入、Windows 导出已实测。真实 itch 外发只差账号目标与凭据配置。
 
 ### 一分钟快速启动
 
@@ -106,13 +106,13 @@ outputs\启动 Game Foundry.exe
 ### G5 人工 GO、发布、频道核对与回退
 
 - 只有 RC 已冻结、清单文件存在且重新计算 SHA-256 一致的候选才能创建发布记录。
-- **Release Room** 先执行 Windows 导出、干净目录启动验证与包目录 tree SHA-256；失败不会进入 GO。当前机器缺少匹配的 Godot Windows 导出模板，因此真实导出会明确阻塞，不产生假发布包。
+- **Release Room** 先执行 Windows 导出、干净目录启动验证与包目录 tree SHA-256；失败不会进入 GO。本机已用 Godot 4.7.2 官方模板实测导出，并验证导出 EXE 能启动、走完核心路径和正常退出。
 - 人只看到一张发布决策卡：版本、包摘要、RC 摘要、最强反证、回退方案与授权范围，并明确选择 **GO / NO-GO**。
 - GO 绑定 RC 摘要、发布包摘要、频道 `windows`、可见性 `unlisted`、单次发布、允许回退与窄热修范围；RC 或包变化会使旧 GO 失效。
 - 发布只能经 Release Broker 调用 Butler；结果未知时不自动重发，只读回查频道真实版本后才允许继续。
 - 发布成功必须回读频道版本与本地一致，再写入正式发布记录与技术证据；G5 Open 门通过后项目进入 G6。
 - 第二次发布成功会把上一已发布版本标为 archived；允许回退时只重推上一哈希包并再次核对频道版本。
-- 当前本机 Godot 导出模板与 Butler/itch 凭据缺失，真实外发保持阻塞；发布控制面、GO 绑定、频道核对和回退链使用受控测试执行器完成验证。
+- 本机已安装 Godot 导出模板和 Butler；未配置 itch 凭据与 `FOUNDRY_ITCH_TARGET` 时真实外发仍明确阻塞。发布控制面、GO 绑定、频道核对和回退链已用受控测试执行器验证；配置后可显式运行真实发布 Spike。
 
 ### G6 线上反馈、自动止损、窄热修与观察窗口
 
@@ -240,10 +240,15 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 60 项自动测试
+pnpm test                 # 当前 63 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
+pnpm run m0:godot         # 真实 Godot 无头基线
+pnpm run m0:gdunit        # 真实 GdUnit4 6.2.3 无头测试
+pnpm run m0:window        # 真实 Windows 渲染、脚本输入、截屏、录屏、性能和存档
+pnpm run m0:export        # 真实 Windows 导出、干净目录启动、核心路径与退出
+pnpm run m0:itch          # 人工配置凭据/目标后显式执行真实 unlisted itch 发布 Spike
 
 pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
 pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
@@ -265,12 +270,12 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由自动测试与 10 套浏览器回归验证；真实外部发布仍需补齐本机 Windows 导出模板、Butler 与 itch 凭据。
-- 已检测到本地 Godot 4.7.2，版本匹配。
-- 缺少匹配的 Windows 导出模板，真实 Windows 导出保持阻塞。
-- 缺少 Butler、itch 项目和凭据，真实 unlisted itch 发布保持阻塞。
+- 已打通 R0 → G6 全阶段控制面并由 63 项自动测试与 10 套浏览器回归验证。
+- Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export` 全部真实通过。
+- 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
+- Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
 - Windows 低权限 OS 沙箱／默认无外网 Worker 尚未验证；Git worktree 不是安全沙箱。
-- 发布、外部美术／音频生产链、商店、线上运营后置。
+- 外部美术／音频自动生产、自动商店截图／视频、带凭据的线上反馈连接器与多 Worker 扩容仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
 
@@ -306,7 +311,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 Game Foundry is a local-first, single-user, AI-native workbench for **game design and iteration**, not a document generator or generic graph editor. One design change should become an isolated scenario, real Godot evidence, a controlled player experiment, an explicit human tradeoff, an explainable gate result and a safe rollbackable main revision.
 
-The current milestone deliberately focuses on the core design/iteration loop. Public release, store operations, external art/audio production and live operations are deferred.
+The R0 → G6 control plane is implemented. Real headless Godot, GdUnit4, Windows rendering/input capture and Windows export have been verified locally. Real external itch publishing remains gated only by account target and credential configuration.
 
 ### Quick start
 
@@ -386,13 +391,13 @@ pnpm run dev:server
 ### G5 human GO, publish verification and rollback
 
 - A release record can start only from a frozen RC whose manifest exists and whose recomputed SHA-256 matches.
-- **Release Room** first performs Windows export, clean-directory launch verification and package tree SHA-256; failures never reach GO. This machine lacks matching Windows export templates, so real export is explicitly blocked and no fake package is produced.
+- **Release Room** first performs Windows export, clean-directory launch verification and package tree SHA-256; failures never reach GO. The official Godot 4.7.2 Windows templates are installed here, and the exported EXE has been verified to start, complete its core path and exit cleanly.
 - The human sees one release decision card with version, package/RC digests, strongest counterargument, rollback plan and exact authorization scope, then chooses **GO / NO-GO**.
 - GO is bound to the RC digest, package digest, `windows` channel, `unlisted` visibility, one publish, rollback permission and a narrow hotfix scope. RC or package changes invalidate GO.
 - Publish happens only through Release Broker calling Butler. Unknown outcomes are never auto-retried; channel state must be read back first.
 - Success requires the channel version to match the signed local version before a release record and technical evidence are finalized. G5 passes and the project moves to G6.
 - Publishing a second version archives the previous published build; rollback re-pushes that previous package and re-verifies the channel version.
-- Real external publishing remains blocked here because Godot export templates and Butler/itch credentials are absent. The release control plane, GO binding, channel verification and rollback chain are verified through the controlled test toolkit.
+- Godot export templates and Butler are installed. Real external publishing remains blocked until itch credentials and `FOUNDRY_ITCH_TARGET` are configured; after setup, the real publish spike runs only as an explicit command. The release control plane, GO binding, channel verification and rollback chain are also covered through the controlled test toolkit.
 
 ### G6 live feedback, automatic stop-loss, narrow hotfix and observation window
 
@@ -470,14 +475,14 @@ pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 60 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 63 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- The R0 → G6 control plane is integrated and tested with controlled external toolkits. Real external export/publish remain blocked by missing local Godot templates and Butler/itch credentials; external store/community connectors are local-inbox based rather than credentialed live integrations.
-- Godot 4.7.2 is detected; matching Windows export templates are missing.
-- Butler / itch credentials and channel are missing; publishing remains blocked.
+- The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
+- External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.
+- External art/audio generation, automated store screenshot/video production, multi-Worker scaling and credentialed live-feedback connectors remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
 
