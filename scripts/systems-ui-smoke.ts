@@ -61,6 +61,24 @@ try {
   if ((await page.locator(".system-node").count()) !== 7) throw new Error("Heat template did not render seven flow nodes.");
   if ((await page.locator(".systems-hard-banner").count()) !== 0) throw new Error("Heat template started with hard errors.");
 
+  await page.getByRole("tab", { name: /变量关系/ }).click();
+  await page.getByLabel("关系分析 X 变量").selectOption("sink_base");
+  await page.getByLabel("关系分析 Y 变量").selectOption("sink_burst");
+  await page.getByLabel("关系分析滞后").fill("0");
+  await page.getByText("Pearson r", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /平均输出 → 释放伤害/ }).click();
+  await page.locator(".system-dimension-builder summary").click();
+  await page.getByLabel("新分析维度名称").fill("每回合释放产出");
+  await page.getByLabel("新分析维度单位").fill("dmg/turn");
+  await page.getByLabel("新分析维度公式").fill("sink_burst / max(1, t)");
+  await page.getByRole("button", { name: "添加派生维度" }).click();
+  await page.getByText("每回合释放产出", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "保存视图" }).click();
+  await page.getByRole("button", { name: /派生维度 · 每回合释放产出/ }).waitFor();
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "systems-relationship.png") });
+  }
+
   const runButton = page.getByRole("button", { name: "运行", exact: true });
   await runButton.click();
   await page.waitForTimeout(420);
@@ -106,6 +124,12 @@ try {
   const persistedModel = persistedNode.data.systemModel as ReturnType<typeof import("../src/core/system-model.js").createHeatLoopSystemModel>;
   if (persistedModel.parameters.find((item) => item.id === "releaseConversion")?.value !== 0.6) {
     throw new Error("Systems Studio did not persist the tuned parameter through DesignPatch.");
+  }
+  if (!persistedModel.analysis.dimensions.some((item) => item.label === "每回合释放产出" && item.expression.includes("sink_burst"))) {
+    throw new Error("Custom analysis dimension was not persisted with the authoritative SystemModel.");
+  }
+  if (!persistedModel.analysis.views.some((view) => view.y.startsWith("dimension:"))) {
+    throw new Error("Saved relationship view was not persisted.");
   }
   const reportBeforeEvidence = runSystemSimulation(persistedModel);
   if (reportBeforeEvidence.diagnostics.some((item) => item.severity === "hard")) throw new Error("Saved model has hard diagnostics.");

@@ -8,9 +8,11 @@ import { GraphService, GraphValidationError } from "../src/core/graph.js";
 import {
   createBlankSystemModel,
   createHeatLoopSystemModel,
+  analyzeSystemRelationship,
   runSystemSensitivity,
   runSystemSimulation,
   systemMetricValue,
+  systemMetricSeries,
   systemModelFingerprint,
   validateSystemModel
 } from "../src/core/system-model.js";
@@ -47,6 +49,13 @@ test("system model validation catches unknown references, missing gate condition
     gain: 1,
     label: ""
   });
+  model.analysis.dimensions.push({
+    id: "bad_dimension",
+    label: "Bad dimension",
+    expression: "unknownMetric * 2",
+    unit: "",
+    description: ""
+  });
   const codes = validateSystemModel(model).map((item) => item.code);
   assert.ok(codes.includes("SYS-UNKNOWN-REFERENCE"));
   assert.ok(codes.includes("SYS-CYCLE"));
@@ -61,10 +70,25 @@ test("heat-loop simulation is deterministic and parameter tuning changes numeric
   assert.equal(first.modelFingerprint, systemModelFingerprint(model));
   assert.deepEqual(first.history, second.history);
   assert.ok(systemMetricValue(first, "sink_burst") > 0);
+  assert.ok(systemMetricSeries(first, "dimension:release_share").some((value) => value > 0));
+  assert.ok(systemMetricSeries(first, "dimension:damage_per_heat").at(-1)! > 0);
+  const relationship = analyzeSystemRelationship(first, "sink_base", "sink_burst", 0);
+  assert.ok(relationship.points.length > 5);
+  assert.ok(relationship.pearson !== null && relationship.pearson > 0.8);
+  assert.ok(relationship.rSquared !== null && relationship.rSquared > 0.6);
   const moved = structuredClone(model);
   moved.flow.nodes[0].x += 80;
   moved.flow.nodes[0].y -= 20;
   assert.equal(systemModelFingerprint(moved), first.modelFingerprint);
+  const analysisChanged = structuredClone(model);
+  analysisChanged.analysis.dimensions.push({
+    id: "temporary_analysis",
+    label: "Temporary analysis",
+    expression: "sink_burst / max(1, sink_base)",
+    unit: "",
+    description: ""
+  });
+  assert.equal(systemModelFingerprint(analysisChanged), first.modelFingerprint);
 
   const changed = structuredClone(model);
   changed.parameters.find((item) => item.id === "releaseConversion")!.value = 0.6;
@@ -84,6 +108,17 @@ test("heat-loop simulation is deterministic and parameter tuning changes numeric
   (movedNode.data.systemModel as any).flow.nodes[0].x += 100;
   const digestMoved = dependencyDigestForState({ nodes: [movedNode], edges: [] } as never, ["system:test"]);
   assert.equal(digestMoved, digestBefore);
+  const analysisNode = structuredClone(systemNode);
+  (analysisNode.data.systemModel as any).analysis.views.push({
+    id: "view_temporary",
+    label: "Temporary",
+    x: "source_heat",
+    y: "sink_burst",
+    lag: 0,
+    note: ""
+  });
+  const digestAnalysis = dependencyDigestForState({ nodes: [analysisNode], edges: [] } as never, ["system:test"]);
+  assert.equal(digestAnalysis, digestBefore);
   const tunedNode = structuredClone(systemNode);
   (tunedNode.data.systemModel as any).parameters[0].value = 150;
   const digestTuned = dependencyDigestForState({ nodes: [tunedNode], edges: [] } as never, ["system:test"]);
@@ -95,6 +130,8 @@ test("heat-loop simulation is deterministic and parameter tuning changes numeric
   const sweep = runSystemSensitivity(model, "releaseConversion", 5);
   assert.equal(sweep.length, 5);
   assert.ok(sweep[0].metricValue < sweep[sweep.length - 1].metricValue);
+  const dimensionSweep = runSystemSensitivity(model, "releaseConversion", 3, "dimension:release_share");
+  assert.ok(dimensionSweep.at(-1)!.metricValue >= dimensionSweep[0].metricValue);
 });
 
 test("blank system model is runnable and does not mutate input", () => {

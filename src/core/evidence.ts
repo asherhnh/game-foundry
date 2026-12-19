@@ -41,12 +41,14 @@ export function dependencyDigestForState(
     if (!systemModel || typeof systemModel !== "object") return node;
     const semanticModel = structuredClone(systemModel as {
       flow?: { nodes?: Array<Record<string, unknown>> };
+      analysis?: unknown;
     });
     for (const modelNode of semanticModel.flow?.nodes ?? []) {
       delete modelNode.x;
       delete modelNode.y;
       delete modelNode.color;
     }
+    delete semanticModel.analysis;
     return {
       ...node,
       data: {

@@ -57,6 +57,7 @@ export function compileSystemModel(input: SystemModel): CompiledSystemContract {
       nodes: model.flow.nodes.map(({ x: _x, y: _y, color: _color, ...node }) => node),
       edges: model.flow.edges
     },
+    analysis: model.analysis,
     simulation: model.simulation
   };
   const gdscript = `extends RefCounted

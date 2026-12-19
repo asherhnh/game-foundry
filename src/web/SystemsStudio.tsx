@@ -36,9 +36,11 @@ import {
   SystemModelSchema,
   createBlankSystemModel,
   createHeatLoopSystemModel,
+  analyzeSystemRelationship,
   runSystemSimulation,
   runSystemSensitivity,
   systemMetricValue,
+  systemMetricSeries,
   systemModelFingerprint,
   validateSystemModel,
   type SystemDiagnostic,
@@ -78,7 +80,7 @@ type Props = {
 
 type NodeKind = SystemFlowNode["kind"];
 type InspectorTab = "node" | "parameters" | "definitions";
-type AnalysisTab = "trend" | "sensitivity" | "diagnostics";
+type AnalysisTab = "trend" | "relationship" | "sensitivity" | "diagnostics";
 type ViewTransform = { x: number; y: number; k: number };
 type SystemCandidate = { nodeId: string; node: GraphNodeLike; model: SystemModel };
 
@@ -178,10 +180,35 @@ function edgePath(from: SystemFlowNode, to: SystemFlowNode): string {
   return `M ${ax} ${ay} C ${ax} ${ay + dy * 0.46}, ${bx} ${by - dy * 0.46}, ${bx} ${by}`;
 }
 
-function parameterMetricOptions(model: SystemModel): Array<{ id: string; label: string }> {
-  return model.flow.nodes
-    .filter((node) => ["sink", "register", "pool", "drain"].includes(node.kind))
-    .map((node) => ({ id: node.id, label: `${NODE_META[node.kind].label} · ${node.label}` }));
+function analysisMetricOptions(model: SystemModel): Array<{ id: string; label: string }> {
+  return [
+    ...model.flow.nodes.map((node) => ({ id: node.id, label: `${NODE_META[node.kind].label} · ${node.label}` })),
+    ...model.analysis.dimensions.map((dimension) => ({ id: `dimension:${dimension.id}`, label: `派生维度 · ${dimension.label}` }))
+  ];
+}
+
+function defaultSensitivityMetric(model: SystemModel): string {
+  const preferred =
+    model.flow.nodes.find((node) => node.kind === "sink") ??
+    model.flow.nodes.find((node) => node.kind === "register") ??
+    model.flow.nodes.find((node) => node.kind === "pool") ??
+    model.flow.nodes[0];
+  return preferred?.id ?? (model.analysis.dimensions[0] ? `dimension:${model.analysis.dimensions[0].id}` : "");
+}
+
+function defaultRelationAxes(model: SystemModel): { x: string; y: string } {
+  const x =
+    model.flow.nodes.find((node) => node.kind === "register")?.id ??
+    model.flow.nodes.find((node) => node.kind === "pool")?.id ??
+    model.flow.nodes.find((node) => node.kind === "source")?.id ??
+    model.flow.nodes[0]?.id ??
+    "";
+  const y =
+    model.flow.nodes.find((node) => node.kind === "sink")?.id ??
+    model.flow.nodes.find((node) => node.kind === "register")?.id ??
+    model.flow.nodes[1]?.id ??
+    x;
+  return { x, y };
 }
 
 function TrendChart({
@@ -197,15 +224,7 @@ function TrendChart({
   const height = 150;
   const padding = { left: 42, right: 14, top: 12, bottom: 24 };
   const history = report.history;
-  const values = seriesIds.flatMap((id) =>
-    history.map((snapshot) => {
-      if (id in snapshot.registers) return snapshot.registers[id];
-      if (id in snapshot.pools) return snapshot.pools[id];
-      if (id in snapshot.sinks) return snapshot.sinks[id];
-      if (id in snapshot.drains) return snapshot.drains[id];
-      return snapshot.outputs[id] ?? 0;
-    })
-  );
+  const values = seriesIds.flatMap((id) => systemMetricSeries(report, id));
   const maxValue = Math.max(1, ...values);
   const minValue = Math.min(0, ...values);
   const plotWidth = width - padding.left - padding.right;
@@ -221,20 +240,8 @@ function TrendChart({
         return <line key={ratio} x1={padding.left} x2={width - padding.right} y1={y} y2={y} className="system-chart-grid" />;
       })}
       {seriesIds.map((id, seriesIndex) => {
-        const points = history
-          .map((snapshot, index) => {
-            const value =
-              id in snapshot.registers
-                ? snapshot.registers[id]
-                : id in snapshot.pools
-                  ? snapshot.pools[id]
-                  : id in snapshot.sinks
-                    ? snapshot.sinks[id]
-                    : id in snapshot.drains
-                      ? snapshot.drains[id]
-                      : snapshot.outputs[id] ?? 0;
-            return `${xFor(index)},${yFor(value)}`;
-          })
+        const points = systemMetricSeries(report, id)
+          .map((value, index) => `${xFor(index)},${yFor(value)}`)
           .join(" ");
         return <polyline key={id} points={points} fill="none" stroke={SERIES_COLORS[seriesIndex % SERIES_COLORS.length]} strokeWidth="2.1" strokeLinejoin="round" strokeLinecap="round" />;
       })}
@@ -277,6 +284,13 @@ export function SystemsStudio({
   const [speedMs, setSpeedMs] = useState(280);
   const [chartSeries, setChartSeries] = useState<string[]>([]);
   const [sensitivityParam, setSensitivityParam] = useState<string>("");
+  const [sensitivityMetric, setSensitivityMetric] = useState<string>("");
+  const [relationX, setRelationX] = useState<string>("");
+  const [relationY, setRelationY] = useState<string>("");
+  const [relationLag, setRelationLag] = useState(0);
+  const [dimensionLabel, setDimensionLabel] = useState("");
+  const [dimensionExpression, setDimensionExpression] = useState("");
+  const [dimensionUnit, setDimensionUnit] = useState("");
   const [compiledFileIndex, setCompiledFileIndex] = useState(0);
   const [view, setView] = useState<ViewTransform>({ x: 22, y: 18, k: 0.92 });
   const [panning, setPanning] = useState(false);
@@ -319,6 +333,12 @@ export function SystemsStudio({
         .map((node) => node.id)
     );
     setSensitivityParam(candidate.model.parameters[0]?.id ?? "");
+    setSensitivityMetric(defaultSensitivityMetric(candidate.model));
+    const firstView = candidate.model.analysis.views[0];
+    const defaults = defaultRelationAxes(candidate.model);
+    setRelationX(firstView?.x ?? defaults.x);
+    setRelationY(firstView?.y ?? defaults.y);
+    setRelationLag(firstView?.lag ?? 0);
     setInspectorTab("node");
   }, [candidates, creatingNew, projectId, revision, selectedNodeId]);
 
@@ -381,11 +401,17 @@ export function SystemsStudio({
   const sensitivity = useMemo(() => {
     if (!draft || !sensitivityParam || !draft.parameters.some((item) => item.id === sensitivityParam)) return [];
     try {
-      return runSystemSensitivity(draft, sensitivityParam, 7, parameterMetricOptions(draft)[0]?.id);
+      return runSystemSensitivity(draft, sensitivityParam, 7, sensitivityMetric || defaultSensitivityMetric(draft));
     } catch {
       return [];
     }
-  }, [draft, sensitivityParam]);
+  }, [draft, sensitivityParam, sensitivityMetric]);
+
+  const metricOptions = useMemo(() => (draft ? analysisMetricOptions(draft) : []), [draft]);
+  const relationship = useMemo(() => {
+    if (!report || !relationX || !relationY) return null;
+    return analyzeSystemRelationship(report, relationX, relationY, relationLag);
+  }, [report, relationX, relationY, relationLag]);
   const compiledContract = useMemo(() => {
     if (!draft || hardErrors.length) return null;
     try {
@@ -395,12 +421,7 @@ export function SystemsStudio({
     }
   }, [draft, hardErrors.length]);
 
-  const seriesOptions = useMemo(() => {
-    if (!draft) return [];
-    return draft.flow.nodes
-      .filter((node) => ["register", "pool", "sink", "drain", "source"].includes(node.kind))
-      .map((node) => ({ id: node.id, label: `${NODE_META[node.kind].label} · ${node.label}` }));
-  }, [draft]);
+  const seriesOptions = metricOptions;
 
   function mutateDraft(mutator: (model: SystemModel) => void) {
     setDraft((current) => {
@@ -433,6 +454,11 @@ export function SystemsStudio({
         .map((node) => node.id)
     );
     setSensitivityParam(model.parameters[0]?.id ?? "");
+    setSensitivityMetric(defaultSensitivityMetric(model));
+    const defaults = defaultRelationAxes(model);
+    setRelationX(defaults.x);
+    setRelationY(defaults.y);
+    setRelationLag(0);
     setInspectorTab("node");
     setMessage(null);
   }
@@ -735,6 +761,68 @@ export function SystemsStudio({
     if (sensitivityParam === id) setSensitivityParam("");
   }
 
+  function addAnalysisDimension() {
+    if (!draft || !dimensionExpression.trim()) return;
+    const existing = new Set(draft.analysis.dimensions.map((item) => item.id));
+    const id = nextIdentifier("dimension_", existing);
+    const label = dimensionLabel.trim() || `自定义维度 ${draft.analysis.dimensions.length + 1}`;
+    mutateDraft((model) => {
+      model.analysis.dimensions.push({
+        id,
+        label,
+        expression: dimensionExpression.trim(),
+        unit: dimensionUnit.trim(),
+        description: "由用户在关系分析中创建，随每次仿真重算。",
+        color: SERIES_COLORS[model.analysis.dimensions.length % SERIES_COLORS.length]
+      });
+    });
+    const reference = `dimension:${id}`;
+    setChartSeries((current) => [...new Set([...current, reference])].slice(-5));
+    setRelationY(reference);
+    setDimensionLabel("");
+    setDimensionExpression("");
+    setDimensionUnit("");
+  }
+
+  function removeAnalysisDimension(id: string) {
+    mutateDraft((model) => {
+      model.analysis.dimensions = model.analysis.dimensions.filter((item) => item.id !== id);
+      model.analysis.views = model.analysis.views.filter(
+        (view) => view.x !== `dimension:${id}` && view.y !== `dimension:${id}`
+      );
+    });
+    const reference = `dimension:${id}`;
+    setChartSeries((current) => current.filter((item) => item !== reference));
+    if (relationX === reference) setRelationX(defaultRelationAxes(draft).x);
+    if (relationY === reference) setRelationY(defaultRelationAxes(draft).y);
+    if (sensitivityMetric === reference) setSensitivityMetric(defaultSensitivityMetric(draft));
+  }
+
+  function saveRelationshipView() {
+    if (!draft || !relationX || !relationY) return;
+    const existing = new Set(draft.analysis.views.map((item) => item.id));
+    const id = nextIdentifier("view_", existing);
+    const xLabel = analysisMetricOptions(draft).find((item) => item.id === relationX)?.label ?? relationX;
+    const yLabel = analysisMetricOptions(draft).find((item) => item.id === relationY)?.label ?? relationY;
+    mutateDraft((model) => {
+      model.analysis.views.push({
+        id,
+        label: `${xLabel} → ${yLabel}${relationLag ? `（滞后 ${relationLag} 回合）` : ""}`,
+        x: relationX,
+        y: relationY,
+        lag: relationLag,
+        note: "用户保存的可复用变量关系视图。"
+      });
+    });
+  }
+
+  function applyAnalysisView(view: SystemModel["analysis"]["views"][number]) {
+    setRelationX(view.x);
+    setRelationY(view.y);
+    setRelationLag(view.lag);
+    setAnalysisTab("relationship");
+  }
+
   function addAttribute() {
     if (!draft) return;
     const existing = new Set(draft.definitions.attributes.map((item) => item.id));
@@ -992,6 +1080,7 @@ export function SystemsStudio({
             <section className="systems-analysis">
               <div className="systems-analysis-tabs" role="tablist" aria-label="数值分析">
                 <button role="tab" aria-selected={analysisTab === "trend"} className={analysisTab === "trend" ? "active" : ""} onClick={() => setAnalysisTab("trend")}><TrendingUp size={14} />运行趋势</button>
+                <button role="tab" aria-selected={analysisTab === "relationship"} className={analysisTab === "relationship" ? "active" : ""} onClick={() => setAnalysisTab("relationship")}><Activity size={14} />变量关系</button>
                 <button role="tab" aria-selected={analysisTab === "sensitivity"} className={analysisTab === "sensitivity" ? "active" : ""} onClick={() => setAnalysisTab("sensitivity")}><BarChart3 size={14} />参数敏感性</button>
                 <button role="tab" aria-selected={analysisTab === "diagnostics"} className={analysisTab === "diagnostics" ? "active" : ""} onClick={() => setAnalysisTab("diagnostics")}><CircleAlert size={14} />诊断 {diagnostics.length ? `· ${diagnostics.length}` : ""}</button>
                 <div className="systems-kpis">
@@ -1020,6 +1109,89 @@ export function SystemsStudio({
                   {report && report.history.length ? <TrendChart report={report} seriesIds={chartSeries} playhead={playhead} /> : <div className="systems-analysis-empty">修正模型后显示趋势。</div>}
                 </div>
               )}
+              {analysisTab === "relationship" && (
+                <div className="systems-analysis-panel systems-relationship-panel">
+                  <div className="system-relation-controls">
+                    <label>X 变量
+                      <select aria-label="关系分析 X 变量" value={relationX} onChange={(event) => setRelationX(event.target.value)}>
+                        {metricOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </label>
+                    <span>→</span>
+                    <label>Y 变量
+                      <select aria-label="关系分析 Y 变量" value={relationY} onChange={(event) => setRelationY(event.target.value)}>
+                        {metricOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </label>
+                    <label>滞后
+                      <input aria-label="关系分析滞后" type="number" min={0} max={24} value={relationLag} onChange={(event) => setRelationLag(Math.max(0, Math.min(24, Number(event.target.value))))} />
+                    </label>
+                    <button onClick={saveRelationshipView}><Save size={13} />保存视图</button>
+                  </div>
+                  <div className="system-relation-body">
+                    {relationship && relationship.points.length >= 2 ? (
+                      <svg viewBox="0 0 420 126" role="img" aria-label="X 与 Y 变量关系散点图">
+                        {(() => {
+                          const points = relationship.points;
+                          const minX = Math.min(...points.map((point) => point.x));
+                          const maxX = Math.max(...points.map((point) => point.x));
+                          const minY = Math.min(...points.map((point) => point.y));
+                          const maxY = Math.max(...points.map((point) => point.y));
+                          const px = (value: number) => 28 + ((value - minX) / Math.max(1e-9, maxX - minX)) * 360;
+                          const py = (value: number) => 108 - ((value - minY) / Math.max(1e-9, maxY - minY)) * 88;
+                          const regression =
+                            relationship.slope !== null && relationship.intercept !== null
+                              ? { x1: px(minX), y1: py(relationship.intercept + relationship.slope * minX), x2: px(maxX), y2: py(relationship.intercept + relationship.slope * maxX) }
+                              : null;
+                          return (
+                            <>
+                              <line x1="28" y1="108" x2="388" y2="108" className="system-chart-grid" />
+                              <line x1="28" y1="20" x2="28" y2="108" className="system-chart-grid" />
+                              {regression && <line x1={regression.x1} y1={regression.y1} x2={regression.x2} y2={regression.y2} className="system-regression-line" />}
+                              {points.map((point) => <circle key={point.tick} cx={px(point.x)} cy={py(point.y)} r="3.3" className="system-scatter-point"><title>T{point.tick}: X={formatValue(point.x)}, Y={formatValue(point.y)}</title></circle>)}
+                              <text x="28" y="122" className="system-chart-label">{formatValue(minX)}</text>
+                              <text x="388" y="122" textAnchor="end" className="system-chart-label">{formatValue(maxX)}</text>
+                              <text x="22" y="24" textAnchor="end" className="system-chart-label">{formatValue(maxY)}</text>
+                              <text x="22" y="108" textAnchor="end" className="system-chart-label">{formatValue(minY)}</text>
+                            </>
+                          );
+                        })()}
+                      </svg>
+                    ) : <div className="systems-analysis-empty">至少需要两个回合数据点。</div>}
+                    <div className="system-relation-stats">
+                      <span><small>Pearson r</small><b>{relationship?.pearson === null || relationship?.pearson === undefined ? "—" : relationship.pearson.toFixed(3)}</b></span>
+                      <span><small>R²</small><b>{relationship?.rSquared === null || relationship?.rSquared === undefined ? "—" : relationship.rSquared.toFixed(3)}</b></span>
+                      <span><small>斜率</small><b>{relationship?.slope === null || relationship?.slope === undefined ? "—" : relationship.slope.toFixed(3)}</b></span>
+                      <span><small>样本</small><b>{relationship?.points.length ?? 0}</b></span>
+                      <p>{relationship?.note ?? "选择两个变量后分析关系。"}</p>
+                    </div>
+                  </div>
+                  <div className="system-saved-views">
+                    <small>保存的视图</small>
+                    {draft.analysis.views.length ? draft.analysis.views.map((view) => (
+                      <button key={view.id} onClick={() => applyAnalysisView(view)} title={view.note}>{view.label}</button>
+                    )) : <span>还没有保存的关系视图</span>}
+                  </div>
+                  <details className="system-dimension-builder">
+                    <summary><Plus size={13} />自定义分析维度 · {draft.analysis.dimensions.length}</summary>
+                    <div className="system-dimension-list">
+                      {draft.analysis.dimensions.map((dimension) => (
+                        <span key={dimension.id} title={dimension.description}>
+                          <b>{dimension.label}</b><code>{dimension.expression}</code>
+                          <button onClick={() => removeAnalysisDimension(dimension.id)} aria-label={`删除分析维度 ${dimension.label}`}><X size={12} /></button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="system-dimension-form">
+                      <input aria-label="新分析维度名称" value={dimensionLabel} onChange={(event) => setDimensionLabel(event.target.value)} placeholder="维度名称，例如 单回合爆发收益" />
+                      <input aria-label="新分析维度单位" value={dimensionUnit} onChange={(event) => setDimensionUnit(event.target.value)} placeholder="单位" />
+                      <input aria-label="新分析维度公式" value={dimensionExpression} onChange={(event) => setDimensionExpression(event.target.value)} placeholder="公式，例如 sink_burst / max(1, source_heat)" />
+                      <button disabled={!dimensionExpression.trim()} onClick={addAnalysisDimension}><Plus size={13} />添加派生维度</button>
+                    </div>
+                    <p>可引用：{metricOptions.slice(0, 8).map((item) => item.id.replace("dimension:", "")).join("、")}… 和参数/属性；自动随每次模拟重算。</p>
+                  </details>
+                </div>
+              )}
               {analysisTab === "sensitivity" && (
                 <div className="systems-analysis-panel">
                   <div className="system-sensitivity-head">
@@ -1028,7 +1200,11 @@ export function SystemsStudio({
                         {draft.parameters.map((parameter) => <option key={parameter.id} value={parameter.id}>{parameter.label}</option>)}
                       </select>
                     </label>
-                    <span>指标：{parameterMetricOptions(draft)[0]?.label ?? "无"}</span>
+                    <label>指标
+                      <select aria-label="敏感性指标" value={sensitivityMetric} onChange={(event) => setSensitivityMetric(event.target.value)}>
+                        {metricOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                      </select>
+                    </label>
                   </div>
                   {sensitivity.length ? (
                     <div className="system-sensitivity-grid">

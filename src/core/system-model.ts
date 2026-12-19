@@ -79,6 +79,24 @@ export const SystemFlowEdgeSchema = z.object({
   label: z.string().default("")
 });
 
+export const SystemAnalysisDimensionSchema = z.object({
+  id: Identifier,
+  label: z.string().trim().min(1),
+  expression: FormulaText,
+  unit: z.string().default(""),
+  description: z.string().default(""),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional()
+});
+
+export const SystemAnalysisViewSchema = z.object({
+  id: Identifier,
+  label: z.string().trim().min(1),
+  x: z.string().trim().min(1),
+  y: z.string().trim().min(1),
+  lag: z.number().int().min(0).max(24).default(0),
+  note: z.string().default("")
+});
+
 export const SystemModelSchema = z.object({
   schemaVersion: z.literal(SYSTEM_MODEL_VERSION),
   engineVersion: z.string().default("systems-v1"),
@@ -94,6 +112,10 @@ export const SystemModelSchema = z.object({
     nodes: z.array(SystemFlowNodeSchema).default([]),
     edges: z.array(SystemFlowEdgeSchema).default([])
   }),
+  analysis: z.object({
+    dimensions: z.array(SystemAnalysisDimensionSchema).default([]),
+    views: z.array(SystemAnalysisViewSchema).default([])
+  }).default({ dimensions: [], views: [] }),
   simulation: z.object({
     ticks: z.number().int().min(1).max(2000).default(18),
     seed: z.number().int().default(1),
@@ -105,6 +127,8 @@ export type SystemModel = z.infer<typeof SystemModelSchema>;
 export type SystemFlowNode = z.infer<typeof SystemFlowNodeSchema>;
 export type SystemFlowEdge = z.infer<typeof SystemFlowEdgeSchema>;
 export type SystemParameter = z.infer<typeof SystemParameterSchema>;
+export type SystemAnalysisDimension = z.infer<typeof SystemAnalysisDimensionSchema>;
+export type SystemAnalysisView = z.infer<typeof SystemAnalysisViewSchema>;
 export type SystemDiagnostic = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -118,7 +142,9 @@ export type SystemTickSnapshot = {
   pools: Record<string, number>;
   sinks: Record<string, number>;
   drains: Record<string, number>;
+  sources: Record<string, number>;
   outputs: Record<string, number>;
+  dimensions: Record<string, number>;
 };
 export type SystemSimulationReport = {
   modelVersion: number;
@@ -142,6 +168,18 @@ export type SensitivityPoint = {
   metricValue: number;
   diagnostics: number;
 };
+export type SystemRelationshipPoint = { x: number; y: number; tick: number };
+export type SystemRelationshipReport = {
+  xRef: string;
+  yRef: string;
+  lag: number;
+  points: SystemRelationshipPoint[];
+  pearson: number | null;
+  slope: number | null;
+  intercept: number | null;
+  rSquared: number | null;
+  note: string;
+};
 
 type FlowBatch = Record<string, number>;
 
@@ -164,6 +202,10 @@ export function systemModelFingerprint(model: SystemModel): string {
     delete (node as Partial<SystemFlowNode>).y;
     delete (node as Partial<SystemFlowNode>).color;
   }
+  // Analysis dimensions and saved views are read-only post-processing. They
+  // never feed back into flow execution, so they are excluded from runtime
+  // evidence digest and may evolve without invalidating simulation proof.
+  delete (semantic as Partial<SystemModel>).analysis;
   const text = stableSerialize(semantic);
   let h1 = 0xdeadbeef ^ text.length;
   let h2 = 0x41c6ce57 ^ text.length;
@@ -297,6 +339,8 @@ export function validateSystemModel(input: SystemModel): SystemDiagnostic[] {
   duplicateCheck("参数", model.parameters.map((item) => item.id));
   duplicateCheck("节点", model.flow.nodes.map((item) => item.id));
   duplicateCheck("连线", model.flow.edges.map((item) => item.id));
+  duplicateCheck("分析维度", model.analysis.dimensions.map((item) => item.id));
+  duplicateCheck("分析视图", model.analysis.views.map((item) => item.id));
   const enumIds = new Set(model.definitions.enums.map((item) => item.id));
   const attributeIds = new Set(model.definitions.attributes.map((item) => item.id));
   const parameterIds = new Set(model.parameters.map((item) => item.id));
@@ -431,6 +475,32 @@ export function validateSystemModel(input: SystemModel): SystemDiagnostic[] {
     }
     if (edge.formula) {
       validateFormulaReferences(edge.formula, allowedWithoutLocals, diagnostics, `连线“${edge.label || edge.id}”`);
+    }
+  }
+  const dimensionAllowed = new Set<string>([
+    "t",
+    "true",
+    "false",
+    ...attributeIds,
+    ...parameterIds,
+    ...nodeIds
+  ]);
+  for (const dimension of model.analysis.dimensions) {
+    validateFormulaReferences(dimension.expression, dimensionAllowed, diagnostics, `分析维度“${dimension.label}”`);
+    dimensionAllowed.add(dimension.id);
+  }
+  const metricReferences = new Set<string>([
+    ...nodeIds,
+    ...model.analysis.dimensions.map((dimension) => `dimension:${dimension.id}`)
+  ]);
+  for (const view of model.analysis.views) {
+    if (!metricReferences.has(view.x) || !metricReferences.has(view.y)) {
+      diagnostics.push({
+        code: "SYS-ANALYSIS-VIEW",
+        severity: "hard",
+        title: "分析视图引用了不存在的变量",
+        message: `视图“${view.label}”的 X 或 Y 维度已经不存在，请重新选择。`
+      });
     }
   }
 
@@ -634,13 +704,32 @@ export function runSystemSimulation(input: SystemModel): SystemSimulationReport 
       for (const key of Object.keys(registers)) {
         if (!Number.isFinite(registers[key])) throw new Error(`寄存器 ${key} 出现非有限值。`);
       }
+      const dimensionValues: Record<string, number> = {};
+      for (const dimension of model.analysis.dimensions) {
+        const value = numberValue(
+          compileExpression(dimension.expression).evaluate({
+            ...parameterScope(model),
+            ...outputs,
+            ...registers,
+            ...pools,
+            ...sinks,
+            ...drains,
+            ...dimensionValues,
+            t: tick
+          })
+        );
+        if (!Number.isFinite(value)) throw new Error(`分析维度“${dimension.label}”产生非有限值。`);
+        dimensionValues[dimension.id] = value;
+      }
       history.push({
         tick,
         registers: { ...registers },
         pools: { ...pools },
         sinks: { ...sinks },
         drains: { ...drains },
-        outputs
+        sources: { ...sources },
+        outputs,
+        dimensions: dimensionValues
       });
     } catch (error) {
       diagnostics.push({
@@ -697,13 +786,76 @@ export function runSystemSimulation(input: SystemModel): SystemSimulationReport 
 }
 
 export function systemMetricValue(report: SystemSimulationReport, nodeId: string): number {
-  const last = report.history[report.history.length - 1];
-  if (!last) return 0;
-  if (nodeId in last.registers) return last.registers[nodeId];
-  if (nodeId in last.pools) return last.pools[nodeId];
-  if (nodeId in last.sinks) return last.sinks[nodeId];
-  if (nodeId in last.drains) return last.drains[nodeId];
-  return last.outputs[nodeId] ?? 0;
+  const series = systemMetricSeries(report, nodeId);
+  return series[series.length - 1] ?? 0;
+}
+
+export function systemMetricSeries(
+  report: SystemSimulationReport,
+  reference: string
+): number[] {
+  const dimensionId = reference.startsWith("dimension:") ? reference.slice("dimension:".length) : null;
+  return report.history.map((snapshot) => {
+    if (dimensionId) return snapshot.dimensions[dimensionId] ?? 0;
+    if (reference in snapshot.registers) return snapshot.registers[reference];
+    if (reference in snapshot.pools) return snapshot.pools[reference];
+    if (reference in snapshot.sinks) return snapshot.sinks[reference];
+    if (reference in snapshot.drains) return snapshot.drains[reference];
+    return snapshot.outputs[reference] ?? 0;
+  });
+}
+
+export function analyzeSystemRelationship(
+  report: SystemSimulationReport,
+  xRef: string,
+  yRef: string,
+  lag = 0
+): SystemRelationshipReport {
+  const xSeries = systemMetricSeries(report, xRef);
+  const ySeries = systemMetricSeries(report, yRef);
+  const offset = Math.max(0, Math.min(Math.round(lag), Math.max(0, report.history.length - 1)));
+  const length = report.history.length - offset;
+  const points: SystemRelationshipPoint[] = [];
+  for (let index = 0; index < length; index += 1) {
+    points.push({ tick: index + 1, x: xSeries[index] ?? 0, y: ySeries[index + offset] ?? 0 });
+  }
+  if (points.length < 2) {
+    return {
+      xRef,
+      yRef,
+      lag: offset,
+      points,
+      pearson: null,
+      slope: null,
+      intercept: null,
+      rSquared: null,
+      note: "至少需要两个回合的数据点才能分析关系。"
+    };
+  }
+  const meanX = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  const covariance = points.reduce((sum, point) => sum + (point.x - meanX) * (point.y - meanY), 0);
+  const varianceX = points.reduce((sum, point) => sum + (point.x - meanX) ** 2, 0);
+  const varianceY = points.reduce((sum, point) => sum + (point.y - meanY) ** 2, 0);
+  const denominator = Math.sqrt(varianceX * varianceY);
+  const pearson = denominator > 1e-12 ? covariance / denominator : null;
+  const slope = varianceX > 1e-12 ? covariance / varianceX : null;
+  const intercept = slope === null ? null : meanY - slope * meanX;
+  const rSquared = pearson === null ? null : pearson * pearson;
+  return {
+    xRef,
+    yRef,
+    lag: offset,
+    points,
+    pearson,
+    slope,
+    intercept,
+    rSquared,
+    note:
+      points.length < 5
+        ? "样本点较少，只能作为探索提示，不能据此宣称稳定因果。"
+        : "相关不等于因果；两个累计 Sink 的共同增长尤其容易产生伪相关。回归只描述这条模拟轨迹，需改变参数或规则后复验。"
+  };
 }
 
 export function runSystemSensitivity(
@@ -715,11 +867,21 @@ export function runSystemSensitivity(
   const model = SystemModelSchema.parse(input);
   const parameter = model.parameters.find((item) => item.id === parameterId);
   if (!parameter) throw new Error(`Unknown parameter: ${parameterId}`);
+  const explicitMetric = metricNodeId;
+  const explicitDimension = explicitMetric?.startsWith("dimension:")
+    ? explicitMetric.slice("dimension:".length)
+    : null;
+  if (explicitDimension && !model.analysis.dimensions.some((item) => item.id === explicitDimension)) {
+    throw new Error(`Unknown analysis dimension: ${explicitDimension}`);
+  }
   const metricNode =
-    (metricNodeId ? model.flow.nodes.find((node) => node.id === metricNodeId) : undefined) ??
+    (explicitMetric && !explicitDimension
+      ? model.flow.nodes.find((node) => node.id === explicitMetric)
+      : undefined) ??
     model.flow.nodes.find((node) => node.kind === "sink") ??
     model.flow.nodes.find((node) => node.kind === "register");
-  if (!metricNode) throw new Error("模型需要一个 Sink 或 Register 作为敏感性指标。");
+  const metricReference = explicitMetric ?? metricNode?.id;
+  if (!metricReference) throw new Error("模型需要一个 Sink、Register 或分析维度作为敏感性指标。");
   const samples = Math.max(2, Math.min(21, Math.round(steps)));
   const points: SensitivityPoint[] = [];
   for (let index = 0; index < samples; index += 1) {
@@ -729,7 +891,7 @@ export function runSystemSensitivity(
     const report = runSystemSimulation(variant);
     points.push({
       parameterValue: Number(value.toFixed(4)),
-      metricValue: Number(systemMetricValue(report, metricNode.id).toFixed(4)),
+      metricValue: Number(systemMetricValue(report, metricReference).toFixed(4)),
       diagnostics: report.diagnostics.filter((item) => item.severity === "hard").length
     });
   }
@@ -837,6 +999,44 @@ export function createHeatLoopSystemModel(): SystemModel {
         { id: "edge_pool_release", from: "pool_heat", to: "converter_release", weight: 1, gain: 1, label: "达到阈值" },
         { id: "edge_release_burst", from: "converter_release", to: "sink_burst", weight: 1, gain: 1, label: "爆发伤害" },
         { id: "edge_base_damage", from: "source_base", to: "sink_base", weight: 1, gain: 1, label: "基础伤害" }
+      ]
+    },
+    analysis: {
+      dimensions: [
+        {
+          id: "release_share",
+          label: "释放伤害占比",
+          expression: "100 * sink_burst / max(1, sink_base + sink_burst)",
+          unit: "%",
+          description: "释放伤害在总输出中的占比；越高说明玩法越依赖兑现窗口。",
+          color: "#69c6e8"
+        },
+        {
+          id: "damage_per_heat",
+          label: "每点蓄热产出",
+          expression: "sink_burst / max(1, source_heat)",
+          unit: "dmg/heat",
+          description: "投入热量最终转成释放伤害的效率。",
+          color: "#e6c56f"
+        }
+      ],
+      views: [
+        {
+          id: "view_dps_burst",
+          label: "平均输出 → 释放伤害（滞后 1 回合）",
+          x: "register_dps",
+          y: "sink_burst",
+          lag: 1,
+          note: "观察累计释放伤害是否跟随平均每回合伤害变化。"
+        },
+        {
+          id: "view_release_share",
+          label: "释放占比 → 释放伤害",
+          x: "dimension:release_share",
+          y: "sink_burst",
+          lag: 0,
+          note: "检查结构占比与实际累计输出是否一致。"
+        }
       ]
     },
     simulation: {
