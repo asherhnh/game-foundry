@@ -118,6 +118,7 @@ export function ProductionRoom({
   const alpha = production.alpha;
   const g3 = gates.find((gate) => gate.gate === "G3");
   const frozen = alpha?.status === "frozen";
+  const goalCount = goal.split(/\r?\n/).filter((line) => line.trim()).length;
 
   async function run(path: string, init: RequestInit, success: string) {
     setBusy(true);
@@ -145,8 +146,27 @@ export function ProductionRoom({
   }
 
   async function runWorkOrder() {
-    if (!goal.trim()) {
+    const goals = goal
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!goals.length) {
       setError("工作目标不能为空。");
+      return;
+    }
+    if (goals.length > 1) {
+      if (goals.length > 8) {
+        setError("一个批次最多 8 个工作单，请合并低价值目标。");
+        return;
+      }
+      await run(
+        "/api/production/work-orders/batch",
+        {
+          method: "POST",
+          body: JSON.stringify({ projectId, goals, maxParallel: Math.min(3, goals.length) })
+        },
+        `并行批次已执行：${goals.length} 个 Worker 隔离产出，Integrator/Verifier 串行合入与复验。`
+      );
       return;
     }
     await run(
@@ -212,7 +232,7 @@ export function ProductionRoom({
               <section className="production-composer">
                 <div><TerminalSquare size={18} /><strong>让 AI 执行一个生产工作单</strong><small>当前模型入口：{working ? "运行中…" : "环境设置中的已配置 Worker"}</small></div>
                 <textarea aria-label="生产工作目标" rows={3} value={goal} onChange={(event) => setGoal(event.target.value)} />
-                <div><small>允许写入范围固定为 game/；禁止 .foundry、凭据与目录外路径。失败、越界或 Godot 脚本错误不会进入主构建。</small><button className="production-primary" disabled={working || !goal.trim()} onClick={() => void runWorkOrder()}><Play size={15} />{working ? "Worker → Integrator → Verifier 运行中…" : "生成并执行 WorkOrder"}</button></div>
+                <div><small>允许写入范围固定为 game/；每行一个目标会启动最多 3 路并行 Worker，但 Integrator/Verifier 仍严格串行。失败、越界或 Godot 脚本错误不会进入主构建。</small><button className="production-primary" disabled={working || !goal.trim()} onClick={() => void runWorkOrder()}><Play size={15} />{working ? "Worker → Integrator → Verifier 运行中…" : goalCount > 1 ? `并发生成 ${goalCount} 个 WorkOrders 并串行合入` : "生成并执行 WorkOrder"}</button></div>
               </section>
             )}
 

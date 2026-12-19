@@ -229,6 +229,8 @@ function mapBuild(row: BuildRow): ProductionBuild {
 }
 
 export class ProductionService {
+  private readonly integrationLocks = new Map<string, Promise<void>>();
+
   constructor(
     private readonly database: FoundryDatabase,
     private readonly graph: GraphService,
@@ -521,18 +523,20 @@ export class ProductionService {
         outputDigest: stableHash(storedFiles)
       });
       this.jobs.checkpoint(job.id, owner, { stage: "worker_staged", files: storedFiles });
-      const integration = await this.integrateAndVerify({
-        project,
-        productionRoot,
-        workOrderId: id,
-        owner,
-        jobId: job.id,
-        workerSummary: output.summary,
-        placeholders: output.placeholders,
-        storedFiles,
-        workerDir,
-        stateRevision: state.project.revision
-      });
+      const integration = await this.withIntegrationLock(projectId, () =>
+        this.integrateAndVerify({
+          project,
+          productionRoot,
+          workOrderId: id,
+          owner,
+          jobId: job.id,
+          workerSummary: output.summary,
+          placeholders: output.placeholders,
+          storedFiles,
+          workerDir,
+          stateRevision: state.project.revision
+        })
+      );
       return this.stateFor(projectId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -560,6 +564,54 @@ export class ProductionService {
       }
       this.graph.appendAudit(projectId, state.project.revision, "Worker AI", "production.work_order.failed", id, { error: message }, timestamp);
       return this.stateFor(projectId);
+    }
+  }
+
+  async runWorkOrderBatch(
+    projectId: string,
+    inputs: Array<{ goal: string; title?: string }>,
+    options: { maxParallel?: number } = {}
+  ): Promise<ProductionState> {
+    if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 8) {
+      throw new Error("并行生产批次必须包含 1–8 个工作单。");
+    }
+    const maxParallel = options.maxParallel ?? 2;
+    if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 4) {
+      throw new Error("并行 Worker 上限必须是 1–4 的整数。");
+    }
+    const project = this.graph.getProject(projectId);
+    if (project.stage !== "G3") throw new Error("只有 G3 正式生产阶段可以创建并行工作单。");
+    const alpha = this.getAlpha(projectId);
+    if (!alpha || alpha.status !== "active") throw new Error("Alpha 未启动或已冻结，不能创建并行工作单。");
+    if (inputs.some((input) => !input.goal?.trim())) throw new Error("并行工作单目标不能为空。");
+    const concurrency = Math.min(maxParallel, inputs.length);
+    let next = 0;
+    const lane = async () => {
+      while (true) {
+        const index = next;
+        next += 1;
+        if (index >= inputs.length) return;
+        await this.runWorkOrder(projectId, inputs[index]);
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, () => lane()));
+    return this.stateFor(projectId);
+  }
+
+  private async withIntegrationLock<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.integrationLocks.get(projectId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => gate);
+    this.integrationLocks.set(projectId, tail);
+    await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.integrationLocks.get(projectId) === tail) this.integrationLocks.delete(projectId);
     }
   }
 

@@ -82,6 +82,7 @@ outputs\启动 Game Foundry.exe
 - **WorkOrder** 必须包含目标、允许写入范围、可观察验收和自治策略；当前 worker 写入范围固定为 `game/`，凭据与目录外路径被拒绝。
 - 模型入口先返回 Schema 校验的结构化文件包；真正落盘的 Worker 在零能力 Windows AppContainer 中运行，只能看到临时配置目录，不能读取用户秘密、越界写文件或访问网络。
 - 沙箱退出后，Host 只回传普通文件；平台核对回执、逐文件摘要和未批准文件清单，再经 `fs.write` Capability Grant 写入正式 staging。
+- Production Room 支持有界并行批次：生产目标每行一个，最多 3 路 Worker 同时生成与隔离落盘；服务/API 上限为 4 路。Integrator 与 Verifier 按项目锁严格串行，每个成功候选都基于上一个已合入构建继续叠加，不能并发改主构建。
 - Integrator 在上一构建副本上叠加交付，候选目录通过 `git.write` Grant 形成；不直接修改已合入构建。
 - 独立 Verifier 重新计算完整文件 manifest/tree SHA-256，并用受限、无 Shell 的 Command Broker 运行 Godot 4 无头启动；脚本解析错误、非零退出、超时或越界文件都会拒绝构建。
 - 只有 Verifier 通过的候选才原子改名进入不可变 `production/builds/<buildId>/`，成为 Alpha 当前主构建，并生成新的技术证据。
@@ -241,7 +242,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 63 项自动测试
+pnpm test                 # 当前 64 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -272,12 +273,12 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 63 项自动测试与 10 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 64 项自动测试与 10 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
 - Worker OS 隔离已实测：AppContainer SID、0 capabilities、无网络能力、目录外读写被拒绝、API Key 未继承，超时后父子进程均终止、临时 profile 被清理。
-- 外部美术／音频自动生产、自动商店截图／视频、带凭据的线上反馈连接器与多 Worker 扩容仍需后续实现。
+- 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证；分布式 Worker 调度/弹性扩容、外部美术／音频自动生产、自动商店截图／视频与带凭据的线上反馈连接器仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
 
@@ -374,6 +375,7 @@ pnpm run dev:server
 - A **WorkOrder** carries an objective, observable acceptance and autonomy policy. Worker writes are restricted to `game/`; credentials and parent-directory escapes are rejected.
 - The configured AI provider returns a structured file bundle that can only be written into the work order staging directory. Every `fs.write` is authorized through a Capability Grant bound to the content digest.
 - The model call and file-materializing Worker are separate roles. The Worker runs in a zero-capability Windows AppContainer; it cannot read user secrets, write outside its isolated directory or access the network. The trusted host copies back regular files only, and the platform verifies receipt, per-file digests and the unexpected-file list before canonical staged writes.
+- Production Room accepts one goal per line as a bounded batch: up to 3 Workers generate and materialize concurrently in the UI, with a service/API cap of 4. A per-project lock serializes Integrator and Verifier so every accepted candidate overlays the latest integrated build and concurrent tasks can never mutate the main build.
 - Integrator overlays the staged files onto a copy of the previous build through a scoped `git.write` Grant; the existing integrated build is never modified in place.
 - An independent Verifier recomputes the complete manifest/tree SHA-256 and runs Godot 4 headless through the shell-free Command Broker. Script errors, non-zero exit, timeout or out-of-scope files reject the candidate.
 - Only a passing candidate is atomically renamed into immutable `production/builds/<buildId>/`, becomes the Alpha main build and emits fresh technical evidence.
@@ -479,14 +481,14 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 63 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 64 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
 - The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
 - External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
 - OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
-- External art/audio generation, automated store screenshot/video production, multi-Worker scaling and credentialed live-feedback connectors remain future work.
+- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification is implemented. Distributed scheduling/elastic scaling, external art/audio generation, automated store screenshot/video production and credentialed live-feedback connectors remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
 

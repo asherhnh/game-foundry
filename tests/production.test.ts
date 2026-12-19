@@ -159,3 +159,76 @@ test("G3 production runs WorkOrder through scoped Worker, independent Verifier, 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("G3 bounded Worker batch runs isolated generation in parallel while Integrator and Verifier serialize cumulative builds", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-production-batch-"));
+  let activeWorkers = 0;
+  let maxActiveWorkers = 0;
+  const concurrentWorker: ProductionWorkerGateway = {
+    async generate(input) {
+      activeWorkers += 1;
+      maxActiveWorkers = Math.max(maxActiveWorkers, activeWorkers);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      activeWorkers -= 1;
+      const feature = /feature-(\d+)/.exec(input.goal)?.[1] ?? "x";
+      const output = goodGodotFiles(input);
+      output.files.push({ path: `game/feature-${feature}.txt`, content: `accepted ${input.goal}\n` });
+      output.placeholders = [];
+      return output;
+    }
+  };
+  const runtime = createFoundry(root, { seed: false, productionWorker: concurrentWorker });
+  try {
+    const project = runtime.graph.createProject("G3 并行生产验收", undefined, { description: "验证有界并行与串行合入" });
+    runtime.graph.applyPatch(project.id, {
+      id: "patch_batch_production",
+      baseRevision: 1,
+      title: "建立并行生产目标",
+      rationale: "验证 AI 产能扩展。",
+      confidence: 0.8,
+      assumptions: [],
+      operations: [
+        {
+          kind: "add_node",
+          node: {
+            id: "mechanic:batch",
+            type: "mechanic",
+            title: "并行生产切片",
+            subtitle: "机制",
+            data: { playerVerb: "并行交付", tension: "吞吐与一致性", feedback: "独立验证与主构建证据" }
+          }
+        }
+      ]
+    });
+    runtime.database.db.prepare("UPDATE projects SET stage = 'G3', updated_at = ? WHERE id = ?").run(new Date().toISOString(), project.id);
+    runtime.production.startAlpha(project.id);
+    const goals = [1, 2, 3, 4].map((index) => ({ goal: `feature-${index} 独立可验收切片` }));
+    await assert.rejects(() => runtime.production.runWorkOrderBatch(project.id, goals, { maxParallel: 5 }), /1–4/);
+    assert.equal(runtime.production.workOrders(project.id).length, 0);
+
+    const state = await runtime.production.runWorkOrderBatch(project.id, goals, { maxParallel: 3 });
+    assert.equal(maxActiveWorkers, 3);
+    assert.equal(activeWorkers, 0);
+    assert.equal(state.workOrders.length, 4);
+    assert.ok(state.workOrders.every((order) => order.status === "integrated"));
+    assert.equal(state.builds.length, 4);
+    assert.equal(new Set(state.builds.map((build) => build.id)).size, 4);
+    assert.deepEqual(state.builds.map((build) => build.sequence).sort((a, b) => a - b), [1, 2, 3, 4]);
+    const current = state.builds.find((build) => build.id === state.alpha?.currentBuildId);
+    assert.ok(current);
+    for (let index = 1; index <= 4; index += 1) {
+      assert.equal(existsSync(path.join(current!.directory, "game", `feature-${index}.txt`)), true);
+      assert.equal(readFileSync(path.join(current!.directory, "game", `feature-${index}.txt`), "utf8"), `accepted feature-${index} 独立可验收切片\n`);
+    }
+    const manifests = state.builds.map((build) => JSON.parse(readFileSync(path.join(build.directory, "MANIFEST.json"), "utf8")) as { treeSha256: string });
+    assert.equal(new Set(manifests.map((manifest) => manifest.treeSha256)).size, 4);
+    const workerRuns = runtime.database.db
+      .prepare("SELECT tools_policy_json FROM agent_runs WHERE project_id = ? AND role = 'WORKER' AND status = 'succeeded'")
+      .all(project.id) as Array<{ tools_policy_json: string }>;
+    assert.equal(workerRuns.length, 4);
+    assert.ok(workerRuns.every((run) => JSON.parse(run.tools_policy_json).sandboxAttestation.capabilityCount === 0));
+  } finally {
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

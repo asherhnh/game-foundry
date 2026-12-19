@@ -603,6 +603,28 @@ async function handleApi(
     return;
   }
 
+  if (url.pathname === "/api/production/work-orders/batch" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      goals?: Array<string | { goal?: string; title?: string }>;
+      maxParallel?: number;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const inputs = Array.isArray(body.goals)
+      ? body.goals.map((item) =>
+          typeof item === "string" ? { goal: item } : { goal: item.goal ?? "", title: item.title }
+        )
+      : [];
+    const production = await runtime.production.runWorkOrderBatch(targetProject, inputs, {
+      maxParallel: body.maxParallel
+    });
+    sendJson(response, 200, {
+      production,
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
   if (url.pathname === "/api/production/freeze-alpha" && request.method === "POST") {
     const body = await readJson<{ projectId?: string; note?: string }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;

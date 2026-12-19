@@ -113,6 +113,17 @@ try {
   if (!existsSync(path.join(build.directory, "game", "project.godot")) || !/^[a-f0-9]{64}$/.test(build.artifactSha256)) {
     throw new Error("Integrated build artifact or hash is missing.");
   }
+  await page.getByLabel("生产工作目标").fill("并行目标 A：独立可验收切片\n并行目标 B：独立可验收切片");
+  await page.getByRole("button", { name: /并发生成 2 个 WorkOrders/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".production-build-list article").length === 3, null, { timeout: 60_000 });
+  const afterBatch = runtime.production.stateFor(project.id);
+  if (
+    afterBatch.builds.length !== 3 ||
+    afterBatch.workOrders.filter((order) => order.status === "integrated").length !== 3 ||
+    new Set(afterBatch.builds.map((item) => item.id)).size !== 3
+  ) {
+    throw new Error("Parallel WorkOrder batch did not serialize into three unique immutable builds.");
+  }
 
   if (process.env.FOUNDRY_SCREENSHOT_DIR) {
     await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "production-room.png"), fullPage: true });
@@ -144,6 +155,8 @@ try {
         ok: true,
         alphaStarted: true,
         workOrderIntegrated: true,
+        batchWorkersSerialized: true,
+        integratedBuildCount: afterBatch.builds.length,
         immutableBuild: true,
         buildSha256: build.artifactSha256,
         godotVerified: true,
