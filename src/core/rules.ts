@@ -23,6 +23,7 @@ export type GateEvaluationContext = {
   researchBriefId?: string | null;
   slice?: SliceGateContext;
   production?: ProductionGateContext;
+  beta?: BetaGateContext;
 };
 
 export type SliceGateContext = {
@@ -53,6 +54,13 @@ export type ProductionGateContext = {
   alphaFrozen: boolean;
   betaRiskTests: number;
   freezeBlockers: string[];
+};
+
+export type BetaGateContext = {
+  tracked: boolean;
+  started: boolean;
+  rcFrozen: boolean;
+  blockers: string[];
 };
 
 function finding(
@@ -781,6 +789,32 @@ export function evaluateGates(
             )
           );
         }
+      }
+    }
+    if (gate === "G4" && gateContext?.beta?.tracked) {
+      const beta = gateContext.beta;
+      if (!beta.started) {
+        blockers.push(
+          finding(
+            "GF-G4-BETA-START",
+            "hard",
+            "尚未启动 G4 Beta 与 RC 验收",
+            "Alpha 冻结进入 G4 后，需要建立适用性测试矩阵、缺陷、授权、发布材料与玩家福祉检查。",
+            [],
+            "在 Beta & RC Room 启动 Beta 验收。"
+          )
+        );
+      } else if (!beta.rcFrozen) {
+        blockers.push(
+          finding(
+            "GF-G4-RC",
+            "hard",
+            "唯一 RC 尚未冻结",
+            beta.blockers.join(" ") || "G4 验收项尚未全部通过。",
+            [],
+            "处理所有 RC 阻塞后冻结候选；冻结前不得发布。"
+          )
+        );
       }
     }
     if (gate === "G1") {

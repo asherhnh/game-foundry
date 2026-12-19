@@ -1,0 +1,315 @@
+import { useEffect, useState } from "react";
+import {
+  Accessibility,
+  Activity,
+  ArrowRight,
+  Check,
+  CircleAlert,
+  ClipboardCheck,
+  FileCheck2,
+  PackageCheck,
+  ShieldCheck,
+  Sparkles,
+  X
+} from "lucide-react";
+
+export type BetaTest = {
+  id: string;
+  category: string;
+  title: string;
+  applicability: "required" | "conditional";
+  status: "not_run" | "passed" | "failed" | "not_applicable";
+  note: string;
+  buildId: string | null;
+};
+export type BetaDefect = {
+  id: string;
+  severity: "S1" | "S2" | "S3" | "S4";
+  status: "open" | "verified" | "deferred" | "accepted";
+  summary: string;
+  details: string;
+  dispositionNote: string;
+  regressionBuildId: string | null;
+};
+export type AssetRight = {
+  id: string;
+  assetType: string;
+  assetName: string;
+  source: string;
+  license: string;
+  proofUri: string;
+  aiGenerated: boolean;
+  accepted: boolean;
+  restriction: string;
+};
+export type WelfareCheck = {
+  category: string;
+  label: string;
+  status: "pending" | "passed" | "blocked";
+  note: string;
+};
+export type BetaState = {
+  tracked: boolean;
+  beta: {
+    id: string;
+    status: "active" | "rc_frozen";
+    version: string;
+    materials: {
+      storeName: string;
+      pitch: string;
+      description: string;
+      price: string;
+      privacyNotice: string;
+      supportPath: string;
+      hotfixPlan: string;
+      rollbackPlan: string;
+      evidenceArtifacts: string[];
+    };
+    welfare: WelfareCheck[];
+    manifest: { sha256: string; path: string; frozenAt: string } | null;
+    frozenAt: string | null;
+  } | null;
+  tests: BetaTest[];
+  defects: BetaDefect[];
+  rights: AssetRight[];
+  readyToFreeze: boolean;
+  freezeBlockers: string[];
+};
+
+type Gate = { gate: string; status: string; blockers: Array<{ code: string; title: string; message: string; fix?: string }> };
+type Props = {
+  projectId: string;
+  projectStage: string;
+  isSample: boolean;
+  beta: BetaState;
+  currentBuildId: string | null;
+  gates: Gate[];
+  api: <T>(path: string, init?: RequestInit) => Promise<T>;
+  refresh: (projectId?: string | null) => Promise<void>;
+  setBusy: (value: boolean) => void;
+  setError: (value: string | null) => void;
+  goTo: (view: "production") => void;
+};
+
+type RightDraft = { source: string; license: string; proofUri: string; aiGenerated: boolean; accepted: boolean };
+
+export function BetaRoom({
+  projectId,
+  projectStage,
+  isSample,
+  beta,
+  currentBuildId,
+  gates,
+  api,
+  refresh,
+  setBusy,
+  setError,
+  goTo
+}: Props) {
+  const cycle = beta.beta;
+  const frozen = cycle?.status === "rc_frozen";
+  const [message, setMessage] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [testNotes, setTestNotes] = useState<Record<string, string>>({});
+  const [defectSummary, setDefectSummary] = useState("");
+  const [defectSeverity, setDefectSeverity] = useState<BetaDefect["severity"]>("S3");
+  const [defectDetails, setDefectDetails] = useState("");
+  const [defectNotes, setDefectNotes] = useState<Record<string, string>>({});
+  const [rightDrafts, setRightDrafts] = useState<Record<string, RightDraft>>({});
+  const [welfareNotes, setWelfareNotes] = useState<Record<string, string>>({});
+  const [price, setPrice] = useState("$9.99");
+  const [supportPath, setSupportPath] = useState("https://example.test/support");
+
+  useEffect(() => {
+    setRightDrafts(
+      Object.fromEntries(
+        beta.rights.map((right) => [
+          right.id,
+          {
+            source: right.source,
+            license: right.license,
+            proofUri: right.proofUri,
+            aiGenerated: right.aiGenerated,
+            accepted: right.accepted
+          }
+        ])
+      )
+    );
+    setWelfareNotes(Object.fromEntries(beta.beta?.welfare.map((item) => [item.category, item.note]) ?? []));
+  }, [beta.rights, beta.beta?.welfare]);
+
+  const g4 = gates.find((gate) => gate.gate === "G4");
+
+  async function act(path: string, init: RequestInit, success: string) {
+    setBusy(true);
+    setWorking(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await api(path, init);
+      await refresh(projectId);
+      setMessage(success);
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : String(actionError));
+    } finally {
+      setWorking(false);
+      setBusy(false);
+    }
+  }
+
+  async function startBeta() {
+    await act("/api/beta/start", { method: "POST", body: JSON.stringify({ projectId }) }, "G4 测试矩阵、缺陷、授权台账、发布材料与玩家福祉清单已建立。");
+  }
+
+  async function setTestStatus(test: BetaTest, status: BetaTest["status"]) {
+    await act(
+      "/api/beta/tests/result",
+      { method: "POST", body: JSON.stringify({ projectId, testId: test.id, status, note: testNotes[test.id] ?? test.note }) },
+      `测试“${test.title}”结果已记录。`
+    );
+  }
+
+  async function addDefect() {
+    if (!defectSummary.trim()) return;
+    await act(
+      "/api/beta/defects",
+      { method: "POST", body: JSON.stringify({ projectId, summary: defectSummary, severity: defectSeverity, details: defectDetails }) },
+      "缺陷已登记。"
+    );
+    setDefectSummary("");
+    setDefectDetails("");
+  }
+
+  async function disposition(defect: BetaDefect, status: "verified" | "deferred" | "accepted") {
+    await act(
+      "/api/beta/defects/disposition",
+      { method: "POST", body: JSON.stringify({ projectId, defectId: defect.id, status, note: defectNotes[defect.id] ?? "", regressionBuildId: status === "verified" ? currentBuildId : undefined }) },
+      `缺陷已标记为 ${status}。`
+    );
+  }
+
+  async function saveRight(right: AssetRight) {
+    const draft = rightDrafts[right.id];
+    await act(
+      "/api/beta/rights",
+      { method: "POST", body: JSON.stringify({ projectId, rightId: right.id, ...draft, restriction: right.restriction }) },
+      `授权台账“${right.assetName}”已保存。`
+    );
+  }
+
+  async function prepareMaterials() {
+    await act("/api/beta/materials/prepare", { method: "POST", body: JSON.stringify({ projectId, price, supportPath }) }, "候选发布材料已根据真实构建与切片证据生成。");
+  }
+
+  async function setWelfare(category: string, status: "passed" | "blocked") {
+    await act(
+      "/api/beta/welfare",
+      { method: "POST", body: JSON.stringify({ projectId, category, status, note: welfareNotes[category] ?? "" }) },
+      `玩家福祉检查“${category}”已记录。`
+    );
+  }
+
+  async function freezeRC() {
+    await act("/api/beta/freeze-rc", { method: "POST", body: JSON.stringify({ projectId, note: "G4 测试、缺陷、授权、材料与玩家福祉全部闭合" }) }, "唯一 RC 已冻结并绑定不可变清单。");
+  }
+
+  return (
+    <div className="wide-view beta-view">
+      <section className="panel beta-shell">
+        <div className="beta-head">
+          <div>
+            <small>G4 · BETA &amp; RELEASE CANDIDATE</small>
+            <h2>Beta &amp; RC Room</h2>
+            <p>Alpha 通过不等于可发布。这里把适用性测试、S1–S4 缺陷、资产授权、候选发布材料和玩家福祉闭合到一个唯一、不可覆盖的 RC 清单。</p>
+          </div>
+          <span className={`beta-status ${frozen ? "frozen" : cycle ? "active" : "blocked"}`}>{frozen ? "唯一 RC 已冻结" : cycle ? "Beta 验收中" : projectStage === "G4" ? "等待启动 Beta" : "G4 尚未就绪"}</span>
+        </div>
+        {isSample && <div className="beta-note"><CircleAlert size={16} />示例项目只读；用户项目必须先冻结 Alpha。</div>}
+        {message && <div className="beta-message"><Check size={15} />{message}</div>}
+
+        {!isSample && !cycle && (
+          <div className="beta-start-card">
+            <ClipboardCheck size={28} />
+            <div><h3>{projectStage === "G4" ? "启动 Beta 与 RC 验收" : "先完成 G3 Alpha 冻结"}</h3><p>{projectStage === "G4" ? "平台将建立 5 项必做测试、6 项条件适用测试、Alpha 风险项、S1–S4 缺陷流程、7 类授权台账、发布材料与 6 类玩家福祉检查。" : "只有 Alpha 已冻结并进入 G4 后才能建立 RC。"}</p></div>
+            {projectStage === "G4" ? <button className="beta-primary" onClick={() => void startBeta()}><ClipboardCheck size={15} />启动 Beta &amp; RC 验收</button> : <button className="beta-secondary" onClick={() => goTo("production")}><ArrowRight size={14} />打开 Production Room</button>}
+          </div>
+        )}
+
+        {cycle && (
+          <>
+            <div className="beta-anchor"><ShieldCheck size={17} /><div><small>RC BUILD ANCHOR</small><strong>{currentBuildId ?? "缺失"}</strong></div>{cycle.manifest && <code>RC SHA-256 {cycle.manifest.sha256}</code>}</div>
+
+            <section className="beta-section">
+              <div className="beta-section-title"><div><FileCheck2 size={18} /><strong>01 · 适用性测试矩阵</strong><small>{beta.tests.filter((test) => test.status === "passed").length}/{beta.tests.length} 通过</small></div></div>
+              <div className="beta-test-list">
+                {beta.tests.map((test) => (
+                  <article key={test.id} className={`status-${test.status}`}>
+                    <div><span>{test.applicability === "required" ? "必做" : "条件适用"}</span><strong>{test.title}</strong><small>{test.category}</small></div>
+                    <input aria-label={`${test.title} 证据或依据`} disabled={frozen} value={testNotes[test.id] ?? test.note} onChange={(event) => setTestNotes({ ...testNotes, [test.id]: event.target.value })} placeholder={test.applicability === "conditional" ? "不适用时必须写依据；通过时写证据" : "写构建、环境与真实结果"} />
+                    <div className="beta-test-actions">
+                      <button disabled={frozen || working} onClick={() => void setTestStatus(test, "passed")}>通过</button>
+                      <button disabled={frozen || working} onClick={() => void setTestStatus(test, "failed")}>失败</button>
+                      {test.applicability === "conditional" && <button disabled={frozen || working} onClick={() => void setTestStatus(test, "not_applicable")}>不适用</button>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <div className="beta-two-columns">
+              <section className="beta-section">
+                <div className="beta-section-title"><div><Activity size={18} /><strong>02 · 缺陷 S1–S4</strong><small>{beta.defects.length} 个</small></div></div>
+                {!frozen && <div className="beta-defect-form"><input aria-label="缺陷摘要" value={defectSummary} onChange={(event) => setDefectSummary(event.target.value)} placeholder="一句问题摘要" /><select aria-label="缺陷等级" value={defectSeverity} onChange={(event) => setDefectSeverity(event.target.value as BetaDefect["severity"])}><option>S1</option><option>S2</option><option>S3</option><option>S4</option></select><input aria-label="缺陷详情" value={defectDetails} onChange={(event) => setDefectDetails(event.target.value)} placeholder="复现环境与细节（可选）" /><button disabled={working || !defectSummary.trim()} onClick={() => void addDefect()}>登记缺陷</button></div>}
+                <div className="beta-defect-list">
+                  {beta.defects.length ? beta.defects.map((defect) => (
+                    <article key={defect.id}><div><b className={`sev-${defect.severity}`}>{defect.severity}</b><strong>{defect.summary}</strong><span>{defect.status}</span></div><p>{defect.details || defect.dispositionNote || "尚未处置"}</p>{defect.status === "open" && !frozen && <div className="beta-defect-resolve"><input aria-label="缺陷处置说明" value={defectNotes[defect.id] ?? ""} onChange={(event) => setDefectNotes({ ...defectNotes, [defect.id]: event.target.value })} placeholder="修复与回归证据，或延期／接受理由" /><button disabled={working} onClick={() => void disposition(defect, "verified")}>回归验证关闭</button>{(defect.severity === "S3" || defect.severity === "S4") && <><button disabled={working || !(defectNotes[defect.id] ?? "").trim()} onClick={() => void disposition(defect, "deferred")}>延期</button><button disabled={working || !(defectNotes[defect.id] ?? "").trim()} onClick={() => void disposition(defect, "accepted")}>接受</button></>}</div>}</article>
+                  )) : <p className="beta-empty">没有登记缺陷。S1/S2 必须修复并在真实回归构建验证关闭。</p>}
+                </div>
+              </section>
+
+              <section className="beta-section">
+                <div className="beta-section-title"><div><Sparkles size={18} /><strong>03 · 发布材料</strong><small>{cycle.materials.updatedAt ? "AI 候选已生成" : "尚未准备"}</small></div></div>
+                <div className="beta-material-form"><input aria-label="候选价格" disabled={frozen} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="例如 $9.99 / 免费" /><input aria-label="支持入口" disabled={frozen} value={supportPath} onChange={(event) => setSupportPath(event.target.value)} placeholder="玩家支持 URL 或联系路径" /><button disabled={frozen || working || !price.trim() || !supportPath.trim()} onClick={() => void prepareMaterials()}><Sparkles size={14} />让 AI 生成候选材料</button></div>
+                {cycle.materials.updatedAt ? <div className="beta-material-preview"><strong>{cycle.materials.storeName} · {cycle.materials.price}</strong><p>{cycle.materials.pitch}</p><small>隐私：{cycle.materials.privacyNotice}</small><small>热修：{cycle.materials.hotfixPlan}</small><small>回滚：{cycle.materials.rollbackPlan}</small><div>{cycle.materials.evidenceArtifacts.map((item) => <code key={item}>{item}</code>)}</div></div> : <p className="beta-empty">材料将引用真实构建 MANIFEST 与 G2 品质样例，不使用概念图或假实机。</p>}
+              </section>
+            </div>
+
+            <section className="beta-section">
+              <div className="beta-section-title"><div><PackageCheck size={18} /><strong>04 · 资产、字体、第三方与 AI 来源授权台账</strong><small>{beta.rights.filter((right) => right.accepted).length}/{beta.rights.length} 已接受</small></div></div>
+              <div className="beta-rights-list">
+                {beta.rights.map((right) => {
+                  const draft = rightDrafts[right.id] ?? { source: right.source, license: right.license, proofUri: right.proofUri, aiGenerated: right.aiGenerated, accepted: right.accepted };
+                  return (
+                    <article key={right.id}>
+                      <div><strong>{right.assetName}</strong><small>{right.assetType}</small></div>
+                      <input aria-label={`${right.assetName} 来源`} disabled={frozen} value={draft.source} onChange={(event) => setRightDrafts({ ...rightDrafts, [right.id]: { ...draft, source: event.target.value } })} placeholder="来源 / 作者" />
+                      <input aria-label={`${right.assetName} 授权`} disabled={frozen} value={draft.license} onChange={(event) => setRightDrafts({ ...rightDrafts, [right.id]: { ...draft, license: event.target.value } })} placeholder="许可证 / 授权" />
+                      <input aria-label={`${right.assetName} 证据`} disabled={frozen} value={draft.proofUri} onChange={(event) => setRightDrafts({ ...rightDrafts, [right.id]: { ...draft, proofUri: event.target.value } })} placeholder="证据文件 / URL" />
+                      <label><input type="checkbox" disabled={frozen} checked={draft.aiGenerated} onChange={(event) => setRightDrafts({ ...rightDrafts, [right.id]: { ...draft, aiGenerated: event.target.checked } })} />AI</label>
+                      <label><input type="checkbox" disabled={frozen} checked={draft.accepted} onChange={(event) => setRightDrafts({ ...rightDrafts, [right.id]: { ...draft, accepted: event.target.checked } })} />接受</label>
+                      <button disabled={frozen || working} onClick={() => void saveRight(right)}>保存</button>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="beta-section">
+              <div className="beta-section-title"><div><Accessibility size={18} /><strong>05 · 玩家福祉与价值红线</strong><small>{cycle.welfare.filter((item) => item.status === "passed").length}/{cycle.welfare.length} 通过</small></div></div>
+              <div className="beta-welfare-list">
+                {cycle.welfare.map((item) => (
+                  <article key={item.category}><div><strong>{item.label}</strong><span>{item.status}</span></div><input aria-label={`${item.label} 检查记录`} disabled={frozen} value={welfareNotes[item.category] ?? item.note} onChange={(event) => setWelfareNotes({ ...welfareNotes, [item.category]: event.target.value })} placeholder="写当前构建的具体事实；通过也必须留记录" /><div><button className="ok" disabled={frozen || working} onClick={() => void setWelfare(item.category, "passed")}>确认通过</button><button className="bad" disabled={frozen || working} onClick={() => void setWelfare(item.category, "blocked")}>阻断</button></div></article>
+                ))}
+              </div>
+            </section>
+
+            <section className="beta-gate-card">
+              <div><small>G4 GATE</small><h3>{frozen ? "唯一 RC 已冻结" : beta.readyToFreeze ? "RC 可以冻结" : "RC 冻结前仍有阻塞"}</h3>{frozen ? <p>RC {cycle.version} 已绑定清单 SHA-256 {cycle.manifest?.sha256}；任何改动必须生成新候选，不能原地覆盖。</p> : beta.freezeBlockers.length ? <ul>{beta.freezeBlockers.map((item) => <li key={item}><CircleAlert size={14} />{item}</li>)}</ul> : <p>测试矩阵、缺陷、授权、发布材料和玩家福祉全部闭合，可以冻结唯一 RC。</p>}{!frozen && g4?.blockers.some((item) => item.code !== "GF-G4-RC") && <p className="beta-extra">{g4.blockers.filter((item) => item.code !== "GF-G4-RC").map((item) => item.title).join("；")}</p>}</div>
+              <button className="beta-primary" disabled={working || frozen || !beta.readyToFreeze} onClick={() => void freezeRC()}><ShieldCheck size={15} />{frozen ? "RC 已冻结" : "冻结唯一 RC"}</button>
+            </section>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

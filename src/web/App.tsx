@@ -3,6 +3,7 @@ import { LabScreenshot } from "./LabScreenshot";
 import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
 import { ProductionRoom, type ProductionState } from "./ProductionRoom";
+import { BetaRoom, type BetaState } from "./BetaRoom";
 import {
   Activity,
   Archive,
@@ -44,7 +45,7 @@ import {
   X
 } from "lucide-react";
 
-type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "evidence" | "release" | "settings";
+type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "beta" | "evidence" | "release" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -538,6 +539,7 @@ type StatePayload = {
   research: ResearchState;
   slice: SliceState;
   production: ProductionState;
+  beta: BetaState;
 };
 type Proposal = {
   mode: string;
@@ -578,6 +580,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
   { id: "slice", label: "Slice Room", note: "G2 垂直切片", icon: Layers3 },
   { id: "production", label: "Production Room", note: "G3 正式生产", icon: Hammer },
+  { id: "beta", label: "Beta & RC", note: "G4 验收与候选", icon: ClipboardCheck },
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
@@ -636,7 +639,8 @@ function providerLabel(provider: AISettingsPublic["provider"]): string {
 function defaultViewForProject(project: ProjectSummary): View {
   if (project.stage === "R0" || project.stage === "STOPPED") return "research";
   if (project.stage === "G2") return "slice";
-  if (project.stage === "G3" || project.stage === "G4") return "production";
+  if (project.stage === "G3") return "production";
+  if (project.stage === "G4") return "beta";
   return "studio";
 }
 
@@ -3335,6 +3339,22 @@ export function App() {
             projectStage={state.project.stage}
             isSample={state.project.isSample}
             production={state.production}
+            gates={state.gates}
+            api={api}
+            refresh={refresh}
+            setBusy={setBusy}
+            setError={setError}
+            goTo={(target) => setView(target)}
+          />
+        )}
+
+        {view === "beta" && state && (
+          <BetaRoom
+            projectId={state.project.id}
+            projectStage={state.project.stage}
+            isSample={state.project.isSample}
+            beta={state.beta}
+            currentBuildId={state.production.alpha?.currentBuildId ?? null}
             gates={state.gates}
             api={api}
             refresh={refresh}

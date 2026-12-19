@@ -29,6 +29,7 @@ import { PULSE_PROJECT_ID, seedPulse } from "./pulse-demo.js";
 import { ResearchConnector, ResearchService } from "./research.js";
 import { SliceService } from "./slice.js";
 import { ProductionService } from "./production.js";
+import { BetaService } from "./beta.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -39,6 +40,7 @@ export type FoundryRuntime = {
   evidence: EvidenceService;
   slices: SliceService;
   production: ProductionService;
+  beta: BetaService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -79,10 +81,12 @@ export function createFoundry(
   const research = new ResearchService(database, graph, options.researchConnector, options.researchClock);
   let slices!: SliceService;
   let production!: ProductionService;
+  let beta!: BetaService;
   const evidence = new EvidenceService(database, graph, (projectId) => ({
     ...research.gateContext(projectId),
     slice: slices?.gateContext(projectId),
-    production: production?.gateContext(projectId)
+    production: production?.gateContext(projectId),
+    beta: beta?.gateContext(projectId)
   }));
   slices = new SliceService(database, graph, evidence);
   const iterations = new IterationService(database, graph, evidence);
@@ -133,6 +137,7 @@ export function createFoundry(
     aiSettings,
     options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings)
   );
+  beta = new BetaService(database, graph, evidence, production);
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -147,6 +152,7 @@ export function createFoundry(
     evidence,
     slices,
     production,
+    beta,
     iterations,
     iterationMemory,
     experiments,

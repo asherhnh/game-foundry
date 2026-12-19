@@ -348,6 +348,51 @@ export class FoundryDatabase {
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS beta_cycles (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'active',
+        version TEXT NOT NULL DEFAULT 'rc-1',
+        materials_json TEXT NOT NULL DEFAULT '{}',
+        welfare_json TEXT NOT NULL DEFAULT '{}',
+        rc_manifest_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        frozen_at TEXT,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS g4_test_matrix (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        applicability TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'not_run',
+        note TEXT NOT NULL DEFAULT '',
+        build_id TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_g4_tests_project ON g4_test_matrix(project_id, category);
+
+      CREATE TABLE IF NOT EXISTS asset_rights (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        asset_type TEXT NOT NULL,
+        asset_name TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT '',
+        license TEXT NOT NULL DEFAULT '',
+        proof_uri TEXT NOT NULL DEFAULT '',
+        ai_generated INTEGER NOT NULL DEFAULT 0,
+        accepted INTEGER NOT NULL DEFAULT 0,
+        restriction TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_asset_rights_project ON asset_rights(project_id, asset_type);
+
       CREATE TABLE IF NOT EXISTS test_runs (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
@@ -581,6 +626,9 @@ export class FoundryDatabase {
     this.ensureColumn("builds", "directory", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("builds", "manifest_json", "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn("builds", "work_order_id", "TEXT");
+    this.ensureColumn("defects", "details", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("defects", "disposition_note", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("defects", "build_id", "TEXT");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_observations_source_session ON observations(source_session_id) WHERE source_session_id IS NOT NULL"
     );

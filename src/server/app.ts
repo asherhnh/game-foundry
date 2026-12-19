@@ -434,7 +434,8 @@ async function handleApi(
       aiSettings: runtime.aiSettings.publicSettings(),
       research: runtime.research.stateFor(projectId),
       slice: runtime.slices.stateFor(projectId),
-      production: runtime.production.stateFor(projectId)
+      production: runtime.production.stateFor(projectId),
+      beta: runtime.beta.stateFor(projectId)
     });
     return;
   }
@@ -607,6 +608,67 @@ async function handleApi(
       production: runtime.production.freezeAlpha(targetProject, body.note ?? ""),
       gates: runtime.evidence.gates(targetProject)
     });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/start" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.startBeta(targetProject), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/tests/result" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; testId?: string; status?: "not_run" | "passed" | "failed" | "not_applicable"; note?: string }>(request);
+    if (!body.testId || !body.status) throw new Error("testId and status are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.updateTest(targetProject, body.testId, { status: body.status, note: body.note }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/defects" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; summary?: string; severity?: "S1" | "S2" | "S3" | "S4"; details?: string }>(request);
+    if (!body.summary || !body.severity) throw new Error("summary and severity are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.addDefect(targetProject, { summary: body.summary, severity: body.severity, details: body.details }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/defects/disposition" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; defectId?: string; status?: "verified" | "deferred" | "accepted"; note?: string; regressionBuildId?: string }>(request);
+    if (!body.defectId || !body.status) throw new Error("defectId and status are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.dispositionDefect(targetProject, body.defectId, { status: body.status, note: body.note, regressionBuildId: body.regressionBuildId }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/rights" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; rightId?: string; source?: string; license?: string; proofUri?: string; aiGenerated?: boolean; accepted?: boolean; restriction?: string }>(request);
+    if (!body.rightId) throw new Error("rightId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.updateAssetRight(targetProject, body.rightId, { source: body.source ?? "", license: body.license ?? "", proofUri: body.proofUri ?? "", aiGenerated: body.aiGenerated, accepted: body.accepted, restriction: body.restriction }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/materials/prepare" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; price?: string; supportPath?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.prepareMaterials(targetProject, { price: body.price ?? "", supportPath: body.supportPath ?? "" }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/welfare" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; category?: string; status?: "pending" | "passed" | "blocked"; note?: string }>(request);
+    if (!body.category || !body.status) throw new Error("category and status are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.updateWelfare(targetProject, body.category as Parameters<typeof runtime.beta.updateWelfare>[1], body.status, body.note ?? ""), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/freeze-rc" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; note?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: runtime.beta.freezeRC(targetProject, body.note ?? ""), gates: runtime.evidence.gates(targetProject) });
     return;
   }
 

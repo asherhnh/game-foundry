@@ -132,10 +132,10 @@ try {
 
   await page.setViewportSize({ width: 1100, height: 820 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Production Room" }).waitFor();
+  await page.getByRole("heading", { name: "Beta & RC Room" }).waitFor();
   const laptop = await inspectLayout();
-  if (laptop.minimumFont < 12) throw new Error(`Laptop Production Room text is too small: ${laptop.minimumFont}px`);
-  if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Production Room overflows by ${laptop.horizontalOverflow}px.`);
+  if (laptop.minimumFont < 12) throw new Error(`Laptop Beta Room text is too small: ${laptop.minimumFont}px`);
+  if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Beta Room overflows by ${laptop.horizontalOverflow}px.`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
 
   process.stdout.write(

@@ -13,7 +13,7 @@
 
 Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部品类证据、人的立项决定和后续制作变成同一条可审计链：
 
-**R0 行业与品类调研 → G0 人工立项 → G1 可丢弃原型 → G2 垂直切片 → G3 受控正式生产与 Alpha 冻结 → G4 准入。**
+**R0 调研 → G0 立项 → G1 原型 → G2 垂直切片 → G3 受控生产 → G4 Beta 验收与唯一 RC 冻结 → G5 发布准入。**
 
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
@@ -88,6 +88,21 @@ outputs\启动 Game Foundry.exe
 - Alpha 冻结要求至少一个通过验证的整合构建、没有 queued/running 工作单、Beta 风险测试非空、占位均有替换方案与日期；冻结后项目阶段进入 G4，不再接收新工作单。
 - 当前 Worker 是结构化文件包模式，可使用本地确定性样例、OpenAI 兼容 API、Codex CLI 或 Claude Code；本地 CLI 子进程环境已按白名单清理，不继承 API Key。Windows 低权限 OS 沙箱仍是后续安全加固项。
 
+### G4 Beta 验收与唯一 RC 冻结
+
+- Alpha 冻结进入 G4 后，在 **Beta & RC Room** 启动验收；平台自动建立：
+  - 5 项必做测试与 6 项条件适用测试
+  - Alpha 阶段登记的每个 Beta 风险项
+  - S1–S4 缺陷流程
+  - 7 类资产/字体/第三方/AI 来源授权台账
+  - 候选发布材料与 6 类玩家福祉检查
+- 条件测试若标为“不适用”，必须写明当前构建不适用的依据；必做项不能跳过。
+- S1/S2 不能延期或接受，只能修复后绑定真实整合构建完成回归验证；S3/S4 必须明确验证、延期或接受并留理由。
+- 资产授权台账只有来源、授权、证据位置齐全且被接受才算闭合。
+- 候选发布材料由 AI 根据项目、真实 Alpha 构建 MANIFEST 与 G2 品质样例生成；价格与支持入口由人确认，引用的产物必须实际存在。
+- 玩家福祉六类检查全部通过并写有当前构建事实记录后，才能冻结 RC。
+- 冻结生成 `<workspace>/production/rc/rc-1/RC_MANIFEST.json` 与 SHA-256，并产生独立的 `verifier` 与 `rights` 证据；G4 门通过，RC 不可原地覆盖，后续任何改动必须生成新候选。
+
 也可以手动运行：
 
 ```powershell
@@ -123,6 +138,7 @@ pnpm run dev:server
 12. **证据与回退**：G1 检查真实覆盖；方向错误时回退生成新修订，旧证据按依赖失效，历史不删除。
 13. **G2 Slice Room**：冻结切片合同，补齐技术、真人行为、回响、展示钩子、人工品质确认与产能，再放行到 G3。
 14. **G3 Production Room**：工作单 → 受限 Worker 隔离文件包 → Integrator 候选构建 → 独立 Verifier 清单与 Godot 无头复验 → 不可变构建 → Alpha 冻结。
+15. **G4 Beta & RC**：闭合测试矩阵、S1–S4、资产授权、真实发布候选材料与玩家福祉，冻结唯一 RC 清单。
 
 ### 已实现的核心能力
 
@@ -132,6 +148,7 @@ pnpm run dev:server
 - 12 类强类型节点与 8 种关系：宪章、玩家承诺、支柱、核心循环、机制、系统、约束、假设、实验、证据、决定、产物。
 - G2 合同、技术检查、真人行为/回响、展示钩子、品质文件摘要、产能预测和 G2 门共同决定是否进入正式生产。
 - G3 WorkOrder、Capability Grant、Job、AgentRun、独立 Verifier、不可变构建、占位替换与 Beta 风险测试共同冻结 Alpha。
+- G4 适用性测试、缺陷处置、授权台账、发布材料、玩家福祉和 RC 清单共同决定能否进入发布阶段。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
 - Design Health 不使用伪精确总分，只报告 `covered / thin / missing`、具体缺口和修复动作。
@@ -198,7 +215,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 57 项自动测试
+pnpm test                 # 当前 58 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -210,17 +227,18 @@ pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项�
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
 pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质、产能与进入 G3
 pnpm run smoke:production-ui     # G3 WorkOrder、隔离 Worker、Godot 验证、不可变构建与 Alpha 冻结
+pnpm run smoke:beta-ui           # G4 测试矩阵、缺陷、授权、发布材料、福祉与唯一 RC
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片 → G3 受控正式生产与 Alpha 冻结；G4 Beta/RC、G5 发布和 G6 线上运营仍待实现。
+- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片 → G3 受控正式生产 → G4 Beta 验收与唯一 RC 冻结；G5 实际发布与 G6 线上运营仍待实现。
 - 已检测到本地 Godot 4.7.2，版本匹配。
 - 缺少匹配的 Windows 导出模板，Windows 导出保持阻塞。
 - 缺少 Butler、itch 项目和凭据，公开发布保持阻塞。
@@ -328,6 +346,16 @@ pnpm run dev:server
 - Alpha freeze requires at least one verified integrated build, no queued/running work orders, non-empty Beta risk tests and every placeholder carrying a replacement plan and due date. Freezing advances the project to G4 and closes new work orders.
 - The Worker uses a structured file-bundle mode with local deterministic output, OpenAI-compatible API, Codex CLI or Claude Code. Local CLI subprocesses inherit only an allowlisted environment, never API keys. Low-privilege Windows OS sandboxing remains a future hardening item.
 
+### G4 Beta acceptance and unique RC freeze
+
+- After Alpha freeze enters G4, start acceptance in **Beta & RC Room**. The platform creates five required tests, six conditional tests, every Alpha Beta-risk item, S1–S4 defect flow, seven asset/font/third-party/AI rights records, candidate release materials and six player-welfare checks.
+- Conditional tests marked not applicable must include a concrete reason; required tests cannot be skipped.
+- S1/S2 defects cannot be deferred or accepted; they close only as verified against a real integrated regression build. S3/S4 need an explicit verified/deferred/accepted disposition and reason.
+- A rights record closes only when source, license and proof location are present and accepted.
+- AI prepares candidate store materials from the project, real Alpha build manifest and G2 quality artifact; the human confirms price and support path. Referenced artifacts must exist.
+- All six welfare checks must be passed with a current-build fact record before RC freeze.
+- Freezing writes `<workspace>/production/rc/rc-1/RC_MANIFEST.json` with a SHA-256 and emits independent `verifier` and `rights` evidence. G4 passes; the RC is immutable and any later change must create another candidate.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -358,7 +386,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`R0 cited research → G0 human charter → G1 real Godot iteration → G2 frozen slice and evidence → G3 WorkOrder → scoped Worker → Integrator candidate → independent Verifier Godot run → immutable build → Alpha freeze → G4`
+`R0 research → G0 charter → G1 Godot iteration → G2 slice evidence → G3 WorkOrder → scoped Worker → Integrator → independent Verifier → immutable Alpha → G4 tests/defects/rights/materials/welfare → immutable RC manifest`
 
 ### Key guarantees
 
@@ -385,17 +413,18 @@ pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
 pnpm run smoke:slice-ui
 pnpm run smoke:production-ui
+pnpm run smoke:beta-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 57 passing tests. Seven isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 58 passing tests. Eight isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness → G3 controlled production and Alpha freeze is integrated. G4 Beta/RC, G5 release and G6 live operations remain to be built.
+- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness → G3 controlled production → G4 Beta acceptance and RC freeze is integrated. G5 real release and G6 live operations remain to be built.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.
