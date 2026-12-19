@@ -13,7 +13,7 @@ import {
   X
 } from "lucide-react";
 import { StoreMediaPreview } from "./StoreMediaPreview";
-import { AssetIntakePanel, type AssetCandidate } from "./AssetIntakePanel";
+import { AssetIntakePanel, type AssetCandidate, type AssetProviderDoctor } from "./AssetIntakePanel";
 
 export type BetaTest = {
   id: string;
@@ -94,6 +94,7 @@ type Props = {
   isSample: boolean;
   beta: BetaState;
   assets: AssetCandidate[];
+  assetProvider: AssetProviderDoctor;
   currentBuildId: string | null;
   gates: Gate[];
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -111,6 +112,7 @@ export function BetaRoom({
   isSample,
   beta,
   assets,
+  assetProvider,
   currentBuildId,
   gates,
   api,
@@ -239,6 +241,14 @@ export function BetaRoom({
     );
   }
 
+  async function generateAssets(input: { prompt: string; kind: "image" | "audio"; count: number }) {
+    await act(
+      "/api/assets/generate",
+      { method: "POST", body: JSON.stringify({ projectId, ...input }) },
+      "Provider 已返回候选并送入技术筛选；仍需逐项人工验收与授权登记。"
+    );
+  }
+
   async function setWelfare(category: string, status: "passed" | "blocked") {
     await act(
       "/api/beta/welfare",
@@ -333,7 +343,7 @@ export function BetaRoom({
               </div>
             </section>
 
-            <AssetIntakePanel projectId={projectId} assets={assets} working={working} onScan={() => void scanAssets()} onDecide={(candidateId, decision) => void decideAsset(candidateId, decision)} />
+            <AssetIntakePanel projectId={projectId} assets={assets} provider={assetProvider} working={working} onScan={() => void scanAssets()} onGenerate={(input) => void generateAssets(input)} onDecide={(candidateId, decision) => void decideAsset(candidateId, decision)} />
 
             <section className="beta-section">
               <div className="beta-section-title"><div><Accessibility size={18} /><strong>06 · 玩家福祉与价值红线</strong><small>{cycle.welfare.filter((item) => item.status === "passed").length}/{cycle.welfare.length} 通过</small></div></div>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
@@ -145,6 +145,50 @@ test("AI asset inbox isolates technical screening from human aesthetic and right
     assert.match(rejected.reason, /音色/);
     assert.throws(() => runtime.assets.decide(project.id, byName.get("corrupt.png")!.id, { decision: "accept", role: "x", source: "x", license: "x", aiGenerated: true }), /技术校验已拒绝/);
   } finally {
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("external AI asset provider adapter runs in a run directory and routes outputs through the same screening", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-asset-provider-"));
+  const runtime = createFoundry(root, { seed: false });
+  const script = path.join(root, "mock-provider.cjs");
+  const pngBase64 = png16().toString("base64");
+  writeFileSync(
+    script,
+    `const fs=require("node:fs");let raw="";process.stdin.on("data",c=>raw+=c);process.stdin.on("end",()=>{const request=JSON.parse(raw);if(request.schema!=="foundry.asset-provider.request.v1")process.exit(9);const image=Buffer.from("${pngBase64}","base64");for(let i=1;i<=request.count;i++)fs.writeFileSync("candidate-"+i+".png",image);fs.writeFileSync("provider-metadata.json",JSON.stringify({provider:"mock-local",model:"fixture-v1",prompt:request.prompt}));console.log("generated "+request.count);});`,
+    "utf8"
+  );
+  const previousBin = process.env.FOUNDRY_ASSET_PROVIDER_BIN;
+  const previousArgs = process.env.FOUNDRY_ASSET_PROVIDER_ARGS_JSON;
+  try {
+    const project = runtime.graph.createProject("Provider 素材生成", undefined, { description: "验证外部 Provider 协议" });
+    assert.equal(runtime.assetProvider.doctor().configured, false);
+    await assert.rejects(() => runtime.assetProvider.generate(project.id, { prompt: "火属性史莱姆图标", kind: "image", count: 2 }), /未配置/);
+    process.env.FOUNDRY_ASSET_PROVIDER_BIN = process.execPath;
+    process.env.FOUNDRY_ASSET_PROVIDER_ARGS_JSON = JSON.stringify([script]);
+    assert.equal(runtime.assetProvider.doctor().configured, true);
+    const generated = await runtime.assetProvider.generate(project.id, { prompt: "火属性史莱姆图标", kind: "image", count: 2 });
+    assert.equal(generated.added, 1);
+    assert.equal(generated.duplicates, 1);
+    assert.equal(generated.candidates.length, 1);
+    assert.ok(generated.candidates.every((item) => item.status === "pending_human" && item.kind === "image"));
+    const runsRoot = path.join(project.workspacePath!, "assets", "generated", "runs");
+    const runDirs = readdirSync(runsRoot);
+    assert.equal(runDirs.length, 1);
+    assert.equal(existsSync(path.join(runsRoot, runDirs[0], "provider-metadata.json")), true);
+    assert.equal(existsSync(path.join(runsRoot, runDirs[0], "candidate-1.png")), true);
+    const audit = runtime.graph.getAudit(project.id, 20).find((item) => item.command === "assets.provider.generate");
+    assert.ok(audit);
+    const auditPayload = JSON.parse((audit as { payload_json: string }).payload_json) as { added: number; count: number };
+    assert.equal(auditPayload.added, 1);
+    assert.equal(auditPayload.count, 2);
+  } finally {
+    if (previousBin === undefined) delete process.env.FOUNDRY_ASSET_PROVIDER_BIN;
+    else process.env.FOUNDRY_ASSET_PROVIDER_BIN = previousBin;
+    if (previousArgs === undefined) delete process.env.FOUNDRY_ASSET_PROVIDER_ARGS_JSON;
+    else process.env.FOUNDRY_ASSET_PROVIDER_ARGS_JSON = previousArgs;
     runtime.database.close();
     rmSync(root, { recursive: true, force: true });
   }

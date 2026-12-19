@@ -1062,6 +1062,16 @@ nav { display: grid; gap: 5px; }
 .asset-intake .beta-section-title { align-items: center; }
 .asset-intake-help { margin: 0 0 10px; color: #98a79a; font-size: 12px; line-height: 1.55; }
 .asset-intake-help code { color: #b8d2bd; font: 12px var(--mono); }
+.asset-provider-box { display: grid; gap: 8px; margin-bottom: 10px; border: 1px solid #3c4b40; border-radius: 8px; background: #121813; padding: 9px 10px; }
+.asset-provider-box.blocked { border-color: #5c4938; }
+.asset-provider-box.ready { border-color: #3e6950; }
+.asset-provider-box > div:first-child { display: grid; gap: 3px; }
+.asset-provider-box strong { font-size: 13px; }
+.asset-provider-box small { color: #91a094; font-size: 12px; line-height: 1.45; }
+.asset-provider-form { display: grid; grid-template-columns: 1fr auto auto auto; gap: 5px; }
+.asset-provider-form input, .asset-provider-form select { min-width: 0; border: 1px solid #3f4c42; border-radius: 6px; background: #0f1410; color: #dfe4da; padding: 6px 7px; font-size: 12px; }
+.asset-provider-form button { border: 1px solid #4c7458; border-radius: 6px; background: #21392a; color: #c8e5cf; padding: 6px 9px; font-size: 12px; cursor: pointer; }
+.asset-provider-form button:disabled { opacity: .4; cursor: default; }
 .asset-intake-grid { display: grid; gap: 9px; }
 .asset-intake-card { display: grid; grid-template-columns: 190px 1fr; gap: 12px; border: 1px solid #303b32; border-radius: 8px; background: #121713; padding: 10px; }
 .asset-intake-card.status-rejected { border-color: #613b38; }
@@ -1117,7 +1127,7 @@ nav { display: grid; gap: 5px; }
 }
 @media (max-width: 760px) {
   .beta-head, .beta-gate-card { flex-direction: column; align-items: flex-start; }
-  .beta-head, .beta-start-card, .beta-gate-card, .beta-test-list article, .beta-material-form, .beta-store-media, .asset-intake-card, .asset-intake-fields, .asset-intake-actions, .beta-welfare-list, .beta-welfare-list article, .beta-defect-form { grid-template-columns: 1fr; }
+  .beta-head, .beta-start-card, .beta-gate-card, .beta-test-list article, .beta-material-form, .beta-store-media, .asset-intake-card, .asset-intake-fields, .asset-intake-actions, .asset-provider-form, .beta-welfare-list, .beta-welfare-list article, .beta-defect-form { grid-template-columns: 1fr; }
   .beta-shell { padding: 14px; }
   .beta-anchor { flex-wrap: wrap; }
   .beta-anchor code { margin-left: 0; width: 100%; }

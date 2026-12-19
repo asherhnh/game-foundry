@@ -474,7 +474,8 @@ async function handleApi(
       beta: runtime.beta.stateFor(projectId),
       release: runtime.release.stateFor(projectId),
       online: runtime.online.stateFor(projectId),
-      assets: runtime.assets.list(projectId)
+      assets: runtime.assets.list(projectId),
+      assetProvider: runtime.assetProvider.doctor()
     });
     return;
   }
@@ -683,6 +684,18 @@ async function handleApi(
     const body = await readJson<{ projectId?: string }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, { scan: runtime.assets.scanInbox(targetProject), assets: runtime.assets.list(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/assets/generate" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; prompt?: string; kind?: "image" | "audio"; count?: number }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const generated = await runtime.assetProvider.generate(targetProject, {
+      prompt: body.prompt ?? "",
+      kind: body.kind ?? "image",
+      count: Number(body.count ?? 1)
+    });
+    sendJson(response, 200, { generated, assets: runtime.assets.list(targetProject), provider: runtime.assetProvider.doctor() });
     return;
   }
 

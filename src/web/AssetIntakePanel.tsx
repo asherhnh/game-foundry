@@ -19,6 +19,13 @@ export type AssetCandidate = {
   reason: string;
 };
 
+export type AssetProviderDoctor = {
+  name: string;
+  configured: boolean;
+  command: string | null;
+  detail: string;
+};
+
 type Draft = { role: string; source: string; license: string; aiGenerated: boolean; rejectReason: string };
 
 function CandidatePreview({ projectId, candidate }: { projectId: string; candidate: AssetCandidate }) {
@@ -51,14 +58,18 @@ function CandidatePreview({ projectId, candidate }: { projectId: string; candida
 export function AssetIntakePanel({
   projectId,
   assets,
+  provider,
   working,
+  onGenerate,
   onScan,
   onDecide
 }: {
   projectId: string;
   assets: AssetCandidate[];
+  provider: AssetProviderDoctor;
   working: boolean;
   onScan: () => void;
+  onGenerate: (input: { prompt: string; kind: "image" | "audio"; count: number }) => void;
   onDecide: (
     candidateId: string,
     decision:
@@ -67,6 +78,9 @@ export function AssetIntakePanel({
   ) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [prompt, setPrompt] = useState("");
+  const [kind, setKind] = useState<"image" | "audio">("image");
+  const [count, setCount] = useState(1);
   const pending = assets.filter((item) => item.status === "pending_human").length;
   const accepted = assets.filter((item) => item.status === "accepted").length;
   return (
@@ -76,6 +90,15 @@ export function AssetIntakePanel({
         <button className="beta-secondary" disabled={working} onClick={onScan}><ScanSearch size={14} />扫描 assets/inbox</button>
       </div>
       <p className="asset-intake-help">把外部 AI 工具的 PNG 或 16-bit PCM WAV 放进项目 <code>assets/inbox/</code>。平台独立校验 CRC/结构、去重、清理 PNG 尾部垃圾与 WAV 静音并统一峰值；技术通过不等于好看，接受时必须登记用途、来源、授权与是否 AI 生成。</p>
+      <div className={`asset-provider-box ${provider.configured ? "ready" : "blocked"}`}>
+        <div><strong>{provider.name} · {provider.configured ? "已配置" : "未配置"}</strong><small>{provider.detail}</small></div>
+        {provider.configured && <div className="asset-provider-form">
+          <input aria-label="素材生成提示词" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述要生成的游戏素材；不要要求复制受版权保护的角色或商标" />
+          <select aria-label="生成素材类型" value={kind} onChange={(event) => setKind(event.target.value as "image" | "audio")}><option value="image">PNG 图像</option><option value="audio">WAV 音频</option></select>
+          <select aria-label="生成候选数量" value={count} onChange={(event) => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map((value) => <option key={value} value={value}>{value} 个候选</option>)}</select>
+          <button disabled={working || !prompt.trim()} onClick={() => onGenerate({ prompt, kind, count })}>生成候选并送入技术筛选</button>
+        </div>}
+      </div>
       {!assets.length && <p className="beta-empty">收件箱尚无候选。平台不会用程序图形冒充 AI 素材；没有真实生成结果时保持为空。</p>}
       <div className="asset-intake-grid">
         {assets.map((candidate) => {

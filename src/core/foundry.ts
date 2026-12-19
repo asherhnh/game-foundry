@@ -34,6 +34,7 @@ import { BetaService } from "./beta.js";
 import { LocalReleaseToolkit, ReleaseService, ReleaseToolkit } from "./release.js";
 import { OnlineService } from "./online.js";
 import { AssetIntakeService } from "./asset-intake.js";
+import { ExternalAssetProvider } from "./asset-generation.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -48,6 +49,7 @@ export type FoundryRuntime = {
   release: ReleaseService;
   online: OnlineService;
   assets: AssetIntakeService;
+  assetProvider: ExternalAssetProvider;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -163,6 +165,7 @@ export function createFoundry(
   );
   online = new OnlineService(database, graph, evidence, release);
   const assets = new AssetIntakeService(database, graph);
+  const assetProvider = new ExternalAssetProvider(graph, assets);
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -181,6 +184,7 @@ export function createFoundry(
     release,
     online,
     assets,
+    assetProvider,
     iterations,
     iterationMemory,
     experiments,

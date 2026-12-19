@@ -103,7 +103,7 @@ outputs\启动 Game Foundry.exe
 - 资产授权台账只有来源、授权、证据位置齐全且被接受才算闭合。
 - 候选发布材料由 AI 根据项目、真实 Alpha 构建 MANIFEST 与 G2 品质样例生成；价格与支持入口由人确认，引用的产物必须实际存在。
 - **从当前 Alpha 构建采集真实商店画面**：Beta & RC Room 用锁定 Godot Movie Maker 在真实 Windows 窗口采集 PNG 原帧与最多 90 帧/30 FPS 的 AVI，写入截图/视频 SHA-256、引擎摘要、构建摘要与采集日志。界面显示真实截图和可下载录屏；技术采集通过不等于美术合格，是否进入商店仍由人决定。重采会替换该构建候选，RC 清单绑定最终画面摘要，发布材料只引用真实存在的文件。
-- **AI 素材收件与人工验收**：外部图像/音频 AI 工具产物可放入项目 `assets/inbox/`。平台独立做 PNG CRC/chunk 结构校验与尾部垃圾清理、16-bit PCM WAV 静音裁剪/峰值归一化、SHA-256 去重和损坏/全静音/超限拒绝；技术校验与人的审美、用途、来源、授权、AI 标记严格分开。当前机器没有配置任何媒体生成 Provider，因此平台不伪造 AI 生成成功，只处理真实外部候选。
+- **AI 素材收件、Provider 适配与人工验收**：外部图像/音频 AI 工具产物可放入项目 `assets/inbox/`，也可用 `FOUNDRY_ASSET_PROVIDER_BIN` + `FOUNDRY_ASSET_PROVIDER_ARGS_JSON` 配置可信外部 Provider。平台向 Provider 发送严格 JSON 请求并让其只在 `assets/generated/runs/<runId>/` 写 PNG/WAV；无论收件还是 Provider 产物都走同一套 PNG CRC/chunk 清理、16-bit PCM WAV 静音裁剪/峰值归一化、SHA-256 去重和损坏/全静音/超限拒绝。技术校验与人的审美、用途、来源、授权、AI 标记严格分开。本机未配置 Provider，因此不伪造 AI 生成成功。
 - 玩家福祉六类检查全部通过并写有当前构建事实记录后，才能冻结 RC。
 - 冻结生成 `<workspace>/production/rc/rc-1/RC_MANIFEST.json` 与 SHA-256，并产生独立的 `verifier` 与 `rights` 证据；G4 门通过，RC 不可原地覆盖，后续任何改动必须生成新候选。
 
@@ -244,7 +244,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 65 项自动测试
+pnpm test                 # 当前 66 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -275,12 +275,12 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 65 项自动测试与 10 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 66 项自动测试与 10 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
 - Worker OS 隔离已实测：AppContainer SID、0 capabilities、无网络能力、目录外读写被拒绝、API Key 未继承，超时后父子进程均终止、临时 profile 被清理。
-- 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证、从 Alpha 当前构建真实采集截图/视频候选，以及外部 AI 素材收件、确定性清理和人工验收；本机媒体生成 Provider 均未配置，所以没有真实 AI 图/音自动生成结果。分布式 Worker 调度/弹性扩容、AI 媒体生成 Provider 接入与带凭据的线上反馈连接器仍需后续实现。
+- 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证、从 Alpha 当前构建真实采集截图/视频候选、外部 AI 素材收件/确定性清理/人工验收，以及可替换的外部 AI 素材 Provider 适配协议（本机未配置真实 Provider，不能声称模型已生成）。分布式 Worker 调度/弹性扩容与带凭据的线上反馈连接器仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
 
@@ -393,7 +393,7 @@ pnpm run dev:server
 - A rights record closes only when source, license and proof location are present and accepted.
 - AI prepares candidate store materials from the project, real Alpha build manifest and G2 quality artifact; the human confirms price and support path. Referenced artifacts must exist.
 - **Real store-media capture from the current Alpha build**: Beta & RC Room runs the pinned Godot Movie Maker in a real Windows window to capture PNG frames and an AVI of up to 90 frames at 30 FPS. The manifest records screenshot/video SHA-256, engine digest, build digest and capture logs. The UI displays the real screenshot and exposes the recording. Technical capture does not decide aesthetics; the human still decides whether it belongs in the store. Re-capture replaces the candidate for that build, the frozen RC snapshot binds the final media hashes, and release materials reference only files that exist.
-- **AI asset inbox and human acceptance**: Put outputs from external image/audio AI tools into the project `assets/inbox/`. The platform independently validates PNG CRC/chunk structure and strips trailing junk; trims silence and peak-normalizes 16-bit PCM WAV; deduplicates by SHA-256; and rejects corrupt, silent or oversized files. Technical screening is separate from the human decision on aesthetics, role, source, license and AI provenance. No media-generation provider is configured on this machine, so the platform does not pretend generation succeeded; it processes real external candidates only.
+- **AI asset inbox, provider adapter and human acceptance**: Put outputs from external image/audio AI tools into `assets/inbox/`, or configure a trusted external Provider with `FOUNDRY_ASSET_PROVIDER_BIN` + `FOUNDRY_ASSET_PROVIDER_ARGS_JSON`. The platform sends a strict JSON request and lets the Provider write PNG/WAV only under `assets/generated/runs/<runId>/`; inbox files and Provider outputs then enter the same PNG CRC/chunk cleanup, 16-bit PCM WAV silence trimming and peak normalization, SHA-256 dedupe and corrupt/silent/oversized rejection. Technical screening is separate from human decisions on aesthetics, role, source, license and AI provenance. No real Provider is configured here, so the platform does not pretend model generation succeeded.
 - All six welfare checks must be passed with a current-build fact record before RC freeze.
 - Freezing writes `<workspace>/production/rc/rc-1/RC_MANIFEST.json` with a SHA-256 and emits independent `verifier` and `rights` evidence. G4 passes; the RC is immutable and any later change must create another candidate.
 
@@ -485,14 +485,14 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 65 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 66 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
 - The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
 - External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
 - OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
-- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, real store screenshot/video capture from the current Alpha build, and external AI asset inbox/screening/human acceptance are implemented. No media-generation provider is configured here, so real AI image/audio generation remains unavailable. Distributed scheduling/elastic scaling and credentialed live-feedback connectors remain future work.
+- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, real store screenshot/video capture from the current Alpha build, external AI asset inbox/screening/human acceptance, and a replaceable external AI Provider adapter protocol are implemented. No real Provider is configured here, so model generation itself remains unverified. Distributed scheduling/elastic scaling and credentialed live-feedback connectors remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
 

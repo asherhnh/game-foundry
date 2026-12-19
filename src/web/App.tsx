@@ -4,7 +4,7 @@ import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
 import { ProductionRoom, type ProductionState } from "./ProductionRoom";
 import { BetaRoom, type BetaState } from "./BetaRoom";
-import type { AssetCandidate } from "./AssetIntakePanel";
+import type { AssetCandidate, AssetProviderDoctor } from "./AssetIntakePanel";
 import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
 import { OnlineRoom, type OnlineState } from "./OnlineRoom";
 import {
@@ -544,6 +544,7 @@ type StatePayload = {
   production: ProductionState;
   beta: BetaState;
   assets: AssetCandidate[];
+  assetProvider: AssetProviderDoctor;
   release: ReleaseState;
   online: OnlineState;
 };
@@ -3365,6 +3366,7 @@ export function App() {
             isSample={state.project.isSample}
             beta={state.beta}
             assets={state.assets}
+            assetProvider={state.assetProvider}
             currentBuildId={state.production.alpha?.currentBuildId ?? null}
             gates={state.gates}
             api={api}
