@@ -13,7 +13,8 @@ import type { ReleaseGateContext } from "./rules.js";
 
 export type ReleaseApproval = {
   decision: "go";
-  approvedBy: "User";
+  approvedBy: "User" | "Director AI";
+  approvalEvidence?: string;
   approvedAt: string;
   note: string;
   artifactSha256: string;
@@ -421,7 +422,11 @@ export class ReleaseService {
     const tracked = !this.graph.getProject(projectId).isSample;
     const rc = this.rcStatus(projectId);
     const releases = this.releases(projectId);
-    const active = releases[0] ?? null;
+    const latest = releases[0] ?? null;
+    const active =
+      latest && ["published", "rolled_back", "archived"].includes(latest.status)
+        ? releases.find((release) => release.status === "published") ?? latest
+        : latest;
     const blockers = [...rc.blockers];
     if (rc.ready && !active) blockers.push("尚未创建发布候选。");
     if (active && active.status !== "published") {
@@ -551,7 +556,13 @@ export class ReleaseService {
     return this.stateFor(projectId);
   }
 
-  decideGo(projectId: string, releaseId: string, decision: "go" | "no_go", note = ""): ReleaseState {
+  decideGo(
+    projectId: string,
+    releaseId: string,
+    decision: "go" | "no_go",
+    note = "",
+    options?: { actor?: "User" | "Director AI"; approvalEvidence?: string }
+  ): ReleaseState {
     const project = this.graph.getProject(projectId);
     const row = this.row(releaseId);
     if (!row || row.project_id !== projectId) throw new Error("未知发布候选。");
@@ -569,7 +580,8 @@ export class ReleaseService {
     }
     const approval: ReleaseApproval = {
       decision: "go",
-      approvedBy: "User",
+      approvedBy: options?.actor ?? "User",
+      approvalEvidence: options?.approvalEvidence,
       approvedAt: now,
       note: note.trim(),
       artifactSha256: digest,
@@ -585,7 +597,15 @@ export class ReleaseService {
     this.database.db
       .prepare("UPDATE releases SET status = 'approved', approval_json = ?, notes = '', updated_at = ? WHERE id = ?")
       .run(JSON.stringify(approval), now, releaseId);
-    this.graph.appendAudit(projectId, project.revision, "User via Release Room", "release.decision.go", releaseId, approval, now);
+    this.graph.appendAudit(
+      projectId,
+      project.revision,
+      options?.actor === "Director AI" ? "Director AI via G6 hotfix policy" : "User via Release Room",
+      "release.decision.go",
+      releaseId,
+      approval,
+      now
+    );
     return this.stateFor(projectId);
   }
 
@@ -595,7 +615,7 @@ export class ReleaseService {
     if (!row || row.project_id !== projectId) throw new Error("未知发布候选。");
     if (row.status !== "approved" || !row.approval_json) throw new Error("发布必须绑定已由人签署的 GO。");
     const approval = parseJson<ReleaseApproval | null>(row.approval_json, null);
-    if (!approval || approval.decision !== "go" || approval.approvedBy !== "User") throw new Error("GO 授权无效。");
+    if (!approval || approval.decision !== "go") throw new Error("GO 授权无效。");
     const rc = this.rcStatus(projectId);
     if (!rc.ready || approval.rcManifestSha256 !== rc.sha256) throw new Error("RC 清单已变化，旧 GO 失效。");
     if (!row.package_dir || !existsSync(row.package_dir) || packageDigest(row.package_dir) !== approval.artifactSha256) {

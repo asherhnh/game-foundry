@@ -5,6 +5,7 @@ import { SliceRoom, type SliceState } from "./SliceRoom";
 import { ProductionRoom, type ProductionState } from "./ProductionRoom";
 import { BetaRoom, type BetaState } from "./BetaRoom";
 import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
+import { OnlineRoom, type OnlineState } from "./OnlineRoom";
 import {
   Activity,
   Archive,
@@ -46,7 +47,7 @@ import {
   X
 } from "lucide-react";
 
-type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "beta" | "evidence" | "release" | "settings";
+type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "beta" | "evidence" | "release" | "online" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -542,6 +543,7 @@ type StatePayload = {
   production: ProductionState;
   beta: BetaState;
   release: ReleaseState;
+  online: OnlineState;
 };
 type Proposal = {
   mode: string;
@@ -584,6 +586,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "production", label: "Production Room", note: "G3 正式生产", icon: Hammer },
   { id: "beta", label: "Beta & RC", note: "G4 验收与候选", icon: ClipboardCheck },
   { id: "release", label: "Release Room", note: "G5 发布与回退", icon: PackageCheck },
+  { id: "online", label: "Online Room", note: "G6 线上迭代", icon: Activity },
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
@@ -644,7 +647,8 @@ function defaultViewForProject(project: ProjectSummary): View {
   if (project.stage === "G2") return "slice";
   if (project.stage === "G3") return "production";
   if (project.stage === "G4") return "beta";
-  if (project.stage === "G5" || project.stage === "G6") return "release";
+  if (project.stage === "G5") return "release";
+  if (project.stage === "G6") return "online";
   return "studio";
 }
 
@@ -2211,7 +2215,7 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G6" ? "G5 published" : state?.project.stage === "G4" ? "G3 passed" : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
+            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G6" ? (state.online.observationVerified ? "G6 passed" : "G6 active") : state?.project.stage === "G4" ? "G3 passed" : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
             <button className="icon-button" onClick={() => void refresh()} aria-label="刷新"><RotateCcw size={17} /></button>
           </div>
         </header>
@@ -3437,6 +3441,23 @@ export function App() {
             setBusy={setBusy}
             setError={setError}
             goTo={(target) => setView(target)}
+          />
+        )}
+
+        {view === "online" && state && (
+          <OnlineRoom
+            projectId={state.project.id}
+            isSample={state.project.isSample}
+            online={state.online}
+            gates={state.gates}
+            api={api}
+            refresh={refresh}
+            setBusy={setBusy}
+            setError={setError}
+            sendToDirector={(prompt) => {
+              setMessage(prompt);
+              setView("studio");
+            }}
           />
         )}
 

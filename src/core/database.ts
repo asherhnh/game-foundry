@@ -393,6 +393,85 @@ export class FoundryDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_asset_rights_project ON asset_rights(project_id, asset_type);
 
+      CREATE TABLE IF NOT EXISTS online_feedback (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        release_id TEXT,
+        source TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        evidence_uri TEXT NOT NULL DEFAULT '',
+        reporter TEXT NOT NULL DEFAULT '',
+        affected_version TEXT NOT NULL DEFAULT '',
+        fingerprint TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new',
+        category TEXT,
+        severity TEXT,
+        triage_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        UNIQUE (project_id, fingerprint)
+      );
+      CREATE INDEX IF NOT EXISTS idx_online_feedback_project ON online_feedback(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS online_feedback_iterations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        feedback_id TEXT NOT NULL,
+        problem_statement TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'proposed',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (feedback_id) REFERENCES online_feedback(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS online_incidents (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        release_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        trigger_type TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        evidence TEXT NOT NULL DEFAULT '',
+        mitigation_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS online_hotfixes (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        incident_id TEXT NOT NULL,
+        base_release_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        scope_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'proposed',
+        patch_release_id TEXT,
+        result_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (incident_id) REFERENCES online_incidents(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS release_observations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        release_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'watching',
+        window_hours INTEGER NOT NULL DEFAULT 24,
+        summary TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL,
+        ends_at TEXT NOT NULL,
+        closed_at TEXT,
+        outcome TEXT,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS test_runs (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,

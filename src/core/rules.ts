@@ -25,6 +25,7 @@ export type GateEvaluationContext = {
   production?: ProductionGateContext;
   beta?: BetaGateContext;
   release?: ReleaseGateContext;
+  online?: OnlineGateContext;
 };
 
 export type SliceGateContext = {
@@ -69,6 +70,13 @@ export type ReleaseGateContext = {
   rcReady: boolean;
   publishedVerified: boolean;
   releaseId: string | null;
+  blockers: string[];
+};
+
+export type OnlineGateContext = {
+  tracked: boolean;
+  published: boolean;
+  observationVerified: boolean;
   blockers: string[];
 };
 
@@ -849,6 +857,37 @@ export function evaluateGates(
             [],
             "在 Release Room 准备发布包、取得人工 GO、执行发布并确认频道状态。"
           )
+        );
+      }
+    }
+    if (gate === "G6" && gateContext?.online?.tracked) {
+      const online = gateContext.online;
+      if (!online.published) {
+        blockers.push(
+          finding(
+            "GF-G6-PUBLISHED",
+            "hard",
+            "尚无可核对的已发布版本",
+            "线上迭代只能从通过 G5 并完成频道版本核对的真实发布开始。",
+            [],
+            "先完成 G5 发布与频道回读。"
+          )
+        );
+      } else if (!online.observationVerified) {
+        blockers.push(
+          finding(
+            "GF-G6-OBSERVATION",
+            "hard",
+            "线上观察窗口尚未完成",
+            online.blockers.join(" ") || "当前已发布版本需要完成观察窗口并给出通过、回退或后续修复决定。",
+            [],
+            "在 Online Room 启动并关闭当前版本的观察窗口。"
+          )
+        );
+      }
+      if (online.blockers.some((item) => item.startsWith("未处置"))) {
+        blockers.push(
+          finding("GF-G6-INCIDENTS", "hard", "仍有关键线上事件未止损", online.blockers.join(" "), [], "执行自动回退或窄热修并核对频道。")
         );
       }
     }

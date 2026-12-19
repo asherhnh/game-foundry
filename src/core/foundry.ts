@@ -31,6 +31,7 @@ import { SliceService } from "./slice.js";
 import { ProductionService } from "./production.js";
 import { BetaService } from "./beta.js";
 import { LocalReleaseToolkit, ReleaseService, ReleaseToolkit } from "./release.js";
+import { OnlineService } from "./online.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -43,6 +44,7 @@ export type FoundryRuntime = {
   production: ProductionService;
   beta: BetaService;
   release: ReleaseService;
+  online: OnlineService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -86,12 +88,14 @@ export function createFoundry(
   let production!: ProductionService;
   let beta!: BetaService;
   let release!: ReleaseService;
+  let online!: OnlineService;
   const evidence = new EvidenceService(database, graph, (projectId) => ({
     ...research.gateContext(projectId),
     slice: slices?.gateContext(projectId),
     production: production?.gateContext(projectId),
     beta: beta?.gateContext(projectId),
-    release: release?.gateContext(projectId)
+    release: release?.gateContext(projectId),
+    online: online?.gateContext(projectId)
   }));
   slices = new SliceService(database, graph, evidence);
   const iterations = new IterationService(database, graph, evidence);
@@ -152,6 +156,7 @@ export function createFoundry(
     beta,
     options.releaseToolkit ?? new LocalReleaseToolkit(godot, itch)
   );
+  online = new OnlineService(database, graph, evidence, release);
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -168,6 +173,7 @@ export function createFoundry(
     production,
     beta,
     release,
+    online,
     iterations,
     iterationMemory,
     experiments,

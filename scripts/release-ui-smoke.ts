@@ -126,6 +126,8 @@ try {
 
   await page.setViewportSize({ width: 1100, height: 820 });
   await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Online Room" }).waitFor();
+  await page.locator(".nav-item").filter({ hasText: "Release Room" }).click();
   await page.getByRole("heading", { name: "Release Room" }).waitFor();
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Release Room text is too small: ${laptop.minimumFont}px`);

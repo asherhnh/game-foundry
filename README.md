@@ -114,6 +114,16 @@ outputs\启动 Game Foundry.exe
 - 第二次发布成功会把上一已发布版本标为 archived；允许回退时只重推上一哈希包并再次核对频道版本。
 - 当前本机 Godot 导出模板与 Butler/itch 凭据缺失，真实外发保持阻塞；发布控制面、GO 绑定、频道核对和回退链使用受控测试执行器完成验证。
 
+### G6 线上反馈、自动止损、窄热修与观察窗口
+
+- 已核对发布进入 G6 后，**Online Room** 接收社区、商店、缺陷、创作者、已告知遥测和玩家描述；相同来源、摘要、细节、报告人自动去重。
+- 也支持把 JSON 数组放入项目 `feedback/inbox.json` 后由平台导入。
+- 每条反馈必须分诊为接受、暂缓、拒绝或补证据；接受会生成一个可证伪问题，并可交给 Director Studio 进入下一轮设计，而不是制作虚荣报表。
+- S1/S2 关键事件分轨：数据丢失、安全、隐私、付费错误、玩家伤害、启动崩溃。优先自动回退到上一已核对发布版本；无法回退时标 needs_user，不扩权、不加功能。
+- 只有当前 GO 的窄允许清单内的“阻断启动/崩溃修复”和“数据损坏修复”可生成自动窄热修；其他范围会拒绝。
+- 窄热修自动走新版本发布候选：RC/包摘要 → Windows 导出与干净目录验证 → Director AI 受控 GO（绑定 hotfix 证据）→ Broker 发布 → 频道回读。任何一步失败只留下 failed 记录，不伪造补丁成功。
+- 发布后观察窗口记录窗口小时、说明、新错误与残余问题；有关键事件未处置时不能通过。通过会产生线上技术证据，G6 Gate 才通过。
+
 也可以手动运行：
 
 ```powershell
@@ -151,6 +161,7 @@ pnpm run dev:server
 14. **G3 Production Room**：工作单 → 受限 Worker 隔离文件包 → Integrator 候选构建 → 独立 Verifier 清单与 Godot 无头复验 → 不可变构建 → Alpha 冻结。
 15. **G4 Beta & RC**：闭合测试矩阵、S1–S4、资产授权、真实发布候选材料与玩家福祉，冻结唯一 RC 清单。
 16. **G5 Release Room**：导出与干净目录验证 → 人工 GO/NO-GO → Broker 发布 → 频道版本核对 → 不可变发布记录与回退链。
+17. **G6 Online Room**：反馈去重与分诊 → 可证伪问题 → 关键事件自动回退/窄热修 → 观察窗口 → G6 通过。
 
 ### 已实现的核心能力
 
@@ -162,6 +173,7 @@ pnpm run dev:server
 - G3 WorkOrder、Capability Grant、Job、AgentRun、独立 Verifier、不可变构建、占位替换与 Beta 风险测试共同冻结 Alpha。
 - G4 适用性测试、缺陷处置、授权台账、发布材料、玩家福祉和 RC 清单共同决定能否进入发布阶段。
 - G5 人工 GO、包摘要、Broker 发布、频道回读、归档和回退共同决定是否完成正式发布。
+- G6 反馈分诊、自动回退、窄热修、观察窗口与线上证据决定发布后的持续迭代是否闭合。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
 - Design Health 不使用伪精确总分，只报告 `covered / thin / missing`、具体缺口和修复动作。
@@ -228,7 +240,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 59 项自动测试
+pnpm test                 # 当前 60 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -242,17 +254,18 @@ pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质
 pnpm run smoke:production-ui     # G3 WorkOrder、隔离 Worker、Godot 验证、不可变构建与 Alpha 冻结
 pnpm run smoke:beta-ui           # G4 测试矩阵、缺陷、授权、发布材料、福祉与唯一 RC
 pnpm run smoke:release-ui        # G5 导出、人工 GO、发布、频道核对与回退
+pnpm run smoke:online-ui         # G6 反馈分诊、止损回退、观察窗口与 Director 交接
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G5 发布控制面：R0/G0/G1/G2/G3/G4 已贯通，G5 的导出、人工 GO、发布、频道核对与回退链已实现并由受控执行器验证；G6 线上迭代仍待实现。
+- 已打通 R0 → G6 全阶段控制面并由自动测试与 10 套浏览器回归验证；真实外部发布仍需补齐本机 Windows 导出模板、Butler 与 itch 凭据。
 - 已检测到本地 Godot 4.7.2，版本匹配。
 - 缺少匹配的 Windows 导出模板，真实 Windows 导出保持阻塞。
 - 缺少 Butler、itch 项目和凭据，真实 unlisted itch 发布保持阻塞。
@@ -381,6 +394,16 @@ pnpm run dev:server
 - Publishing a second version archives the previous published build; rollback re-pushes that previous package and re-verifies the channel version.
 - Real external publishing remains blocked here because Godot export templates and Butler/itch credentials are absent. The release control plane, GO binding, channel verification and rollback chain are verified through the controlled test toolkit.
 
+### G6 live feedback, automatic stop-loss, narrow hotfix and observation window
+
+- After a verified publish enters G6, **Online Room** accepts store, community, defect, creator, informed telemetry and player-note feedback; identical source/summary/detail/reporter entries are deduplicated.
+- A JSON array in `<workspace>/feedback/inbox.json` can be imported by the platform.
+- Every feedback item must be triaged as accepted/deferred/rejected/needs evidence. Accepted feedback produces a falsifiable question and can be handed to Director Studio for the next iteration instead of a vanity report.
+- S1/S2 incidents cover data loss, security, privacy, payment error, player harm and crash. Automatic stop-loss first rolls back to the previous channel-verified release; when impossible it becomes needs_user without expanding authority.
+- Only “blocking start-up/crash fix” and “data-corruption fix” inside the current GO hotfix allowlist can become an automatic narrow hotfix; other scopes are rejected.
+- A narrow hotfix runs through a fresh release candidate, digest checks, Windows export and clean-directory verification, a Director-AI GO bound to hotfix evidence, Broker publish and channel readback. Failed steps remain failed records and never pretend success.
+- A post-release observation window records hours, scope, new errors and residual notes. It cannot pass while critical incidents are unresolved; passing emits online technical evidence and only then completes G6.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -411,7 +434,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`R0 research → G0 charter → G1 Godot iteration → G2 slice → G3 WorkOrder/scoped Worker/independent Verifier/immutable Alpha → G4 tests/defects/rights/materials/welfare/RC → G5 export → human GO → Broker publish → channel verification/rollback → G6`
+`R0 research → G0 charter → G1 iteration → G2 slice → G3 scoped production → G4 RC → G5 GO/publish/rollback → G6 feedback triage → automatic rollback or narrow hotfix → observation window → next Director iteration`
 
 ### Key guarantees
 
@@ -440,17 +463,18 @@ pnpm run smoke:slice-ui
 pnpm run smoke:production-ui
 pnpm run smoke:beta-ui
 pnpm run smoke:release-ui
+pnpm run smoke:online-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 59 passing tests. Nine isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 60 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- R0 → G5 release control plane is integrated: R0/G0/G1/G2/G3/G4 are connected and G5 export, human GO, publish verification and rollback are implemented and tested with the controlled toolkit. Real external export/publish remain blocked by missing local templates/Butler credentials; G6 live operations remain to be built.
+- The R0 → G6 control plane is integrated and tested with controlled external toolkits. Real external export/publish remain blocked by missing local Godot templates and Butler/itch credentials; external store/community connectors are local-inbox based rather than credentialed live integrations.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.

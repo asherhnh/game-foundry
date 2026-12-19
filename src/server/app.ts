@@ -436,7 +436,8 @@ async function handleApi(
       slice: runtime.slices.stateFor(projectId),
       production: runtime.production.stateFor(projectId),
       beta: runtime.beta.stateFor(projectId),
-      release: runtime.release.stateFor(projectId)
+      release: runtime.release.stateFor(projectId),
+      online: runtime.online.stateFor(projectId)
     });
     return;
   }
@@ -709,6 +710,77 @@ async function handleApi(
     if (!body.releaseId) throw new Error("releaseId is required.");
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, { release: await runtime.release.rollback(targetProject, body.releaseId), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/feedback" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; source?: string; summary?: string; detail?: string; evidenceUri?: string; reporter?: string; affectedVersion?: string }>(request);
+    if (!body.source || !body.summary) throw new Error("source and summary are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.addFeedback(targetProject, { source: body.source as Parameters<typeof runtime.online.addFeedback>[1]["source"], summary: body.summary, detail: body.detail, evidenceUri: body.evidenceUri, reporter: body.reporter, affectedVersion: body.affectedVersion }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/feedback/import" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const imported = runtime.online.importFeedbackInbox(targetProject);
+    sendJson(response, 200, { online: imported.state, imported: imported.imported, skipped: imported.skipped, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/feedback/triage" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; feedbackId?: string; decision?: "accepted" | "deferred" | "rejected" | "needs_evidence"; category?: "defect" | "feature_request" | "balance" | "narrative" | "performance" | "other"; severity?: "S1" | "S2" | "S3" | "S4"; note?: string }>(request);
+    if (!body.feedbackId || !body.decision || !body.category || !body.severity) throw new Error("feedbackId, decision, category and severity are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.triageFeedback(targetProject, body.feedbackId, { decision: body.decision, category: body.category, severity: body.severity, note: body.note }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/incidents" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; title?: string; triggerType?: "data_loss" | "security" | "privacy" | "payment_error" | "player_harm" | "crash"; severity?: "S1" | "S2"; evidence?: string }>(request);
+    if (!body.title || !body.triggerType || !body.severity) throw new Error("title, triggerType and severity are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.createIncident(targetProject, { title: body.title, triggerType: body.triggerType, severity: body.severity, evidence: body.evidence }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/incidents/mitigate" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; incidentId?: string }>(request);
+    if (!body.incidentId) throw new Error("incidentId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: await runtime.online.mitigateIncident(targetProject, body.incidentId), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/hotfixes" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; incidentId?: string; title?: string; scope?: string[] }>(request);
+    if (!body.incidentId || !body.title || !Array.isArray(body.scope)) throw new Error("incidentId, title and scope are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.proposeHotfix(targetProject, body.incidentId, body.title, body.scope), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/hotfixes/execute" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; hotfixId?: string }>(request);
+    if (!body.hotfixId) throw new Error("hotfixId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: await runtime.online.executeHotfix(targetProject, body.hotfixId), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/observations/start" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; windowHours?: number; summary?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.startObservation(targetProject, { windowHours: body.windowHours, summary: body.summary }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/online/observations/close" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; observationId?: string; outcome?: "passed" | "rollback_recommended"; summary?: string }>(request);
+    if (!body.observationId || !body.outcome) throw new Error("observationId and outcome are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { online: runtime.online.closeObservation(targetProject, body.observationId, body.outcome, body.summary ?? ""), gates: runtime.evidence.gates(targetProject) });
     return;
   }
 
