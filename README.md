@@ -27,7 +27,7 @@ Game Foundry 不是通用图数据库、文档系统或聊天壳。它只解决�
 在 Windows 上直接双击：
 
 ```text
-outputs\启动 Game Foundry.vbs
+outputs\启动 Game Foundry.exe
 ```
 
 启动器会：
@@ -202,10 +202,10 @@ Requirements: Node.js 24+, pnpm and Godot 4.7.2.
 On Windows, double-click:
 
 ```text
-outputs\启动 Game Foundry.vbs
+outputs\启动 Game Foundry.exe
 ```
 
-The hidden launcher builds and starts the local server, opens `http://127.0.0.1:4317`, and exits automatically after the last workbench browser window closes. No separate stop script is required.
+The native Windows GUI launcher builds and starts the local server, opens `http://127.0.0.1:4317`, and exits automatically after the last workbench browser window closes. No separate stop script is required. Rebuild it from source with `pnpm run build:launcher`.
 
 Manual start:
 
