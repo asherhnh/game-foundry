@@ -93,7 +93,13 @@ export class BalanceLabService {
     if (!solution) throw new Error("Jug holdout parameters have no solution inside maxTurns.");
     const variant = variantFromJugScenario(scenario);
     const safeId = scenario.id.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const prototypeDir = path.join(this.rootDir, ".foundry", "balance-labs", safeId, `r${scenario.previewRevision}`);
+    const prototypeDir = path.join(
+      this.iterations.workspaceFor(scenario.projectId),
+      "labs",
+      "jug-puzzle",
+      safeId,
+      `r${scenario.previewRevision}`
+    );
     mkdirSync(prototypeDir, { recursive: true });
     writeFileSync(path.join(prototypeDir, "project.godot"), projectGodot(), "utf8");
     writeFileSync(path.join(prototypeDir, "main.tscn"), mainScene(), "utf8");

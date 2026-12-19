@@ -57,6 +57,7 @@ export const ProjectSchema = z.object({
   description: z.string().default(""),
   isSample: z.boolean().default(false),
   archivedAt: z.string().nullable().default(null),
+  workspacePath: z.string().nullable().default(null),
   stage: z.string(),
   revision: z.number().int().positive(),
   createdAt: z.string(),

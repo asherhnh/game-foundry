@@ -1,5 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { FoundryRuntime } from "../core/foundry.js";
@@ -267,17 +268,24 @@ async function handleApi(
       name?: string;
       description?: string;
       templateId?: string | null;
+      workspacePath?: string;
     }>(request);
     if (!body.name?.trim()) throw new Error("项目名称不能为空。");
     let project: ReturnType<GraphService["getProject"]>;
     if (body.templateId && body.templateId !== "blank") {
       const template = runtime.graph.getProject(body.templateId);
       if (!template.isSample) throw new Error("只能从系统示例模板创建项目。");
-      project = runtime.graph.cloneProject(template.id, body.name, body.description ?? "");
+      project = runtime.graph.cloneProject(
+        template.id,
+        body.name,
+        body.description ?? "",
+        body.workspacePath
+      );
     } else {
       project = runtime.graph.createProject(body.name, undefined, {
         description: body.description ?? "",
-        isSample: false
+        isSample: false,
+        workspacePath: body.workspacePath
       });
     }
     runtime.graph.setActiveProjectId(project.id);
@@ -299,7 +307,8 @@ async function handleApi(
     sendJson(response, 200, projectListPayload());
     return;
   }
-  const projectActionRoute = /^\/api\/projects\/([^/]+)\/(active|archive|restore)$/.exec(url.pathname);
+  const projectActionRoute =
+    /^\/api\/projects\/([^/]+)\/(active|archive|restore|workspace|open-folder)$/.exec(url.pathname);
   if (projectActionRoute && request.method === "POST") {
     const target = decodeURIComponent(projectActionRoute[1]);
     const action = projectActionRoute[2];
@@ -308,10 +317,58 @@ async function handleApi(
       sendJson(response, 200, projectListPayload(project));
       return;
     }
+    if (action === "workspace") {
+      const body = await readJson<{ workspacePath?: string }>(request);
+      if (!body.workspacePath) throw new Error("workspacePath is required.");
+      const project = runtime.graph.updateProjectWorkspace(target, body.workspacePath);
+      sendJson(response, 200, projectListPayload(project));
+      return;
+    }
+    if (action === "open-folder") {
+      const project = runtime.graph.getProject(target);
+      if (!project.workspacePath) throw new Error("该项目尚未配置工作目录。");
+      spawn("explorer.exe", [project.workspacePath], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: false
+      }).unref();
+      sendJson(response, 200, { ok: true, workspacePath: project.workspacePath });
+      return;
+    }
     const project = action === "archive"
       ? runtime.graph.archiveProject(target)
       : runtime.graph.restoreProject(target);
     sendJson(response, 200, projectListPayload(project));
+    return;
+  }
+  if (url.pathname === "/api/system/pick-directory" && request.method === "POST") {
+    const body = await readJson<{ initialPath?: string }>(request);
+    const escaped = (body.initialPath ?? "").replace(/'/g, "''");
+    const script =
+      "Add-Type -AssemblyName System.Windows.Forms;" +
+      "$owner=New-Object System.Windows.Forms.Form;$owner.TopMost=$true;" +
+      "$dialog=New-Object System.Windows.Forms.FolderBrowserDialog;" +
+      "$dialog.Description='选择 Game Foundry 项目目录';$dialog.ShowNewFolderButton=$true;" +
+      `if('${escaped}' -ne ''){$dialog.SelectedPath='${escaped}'};` +
+      "if($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK){" +
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;Write-Output $dialog.SelectedPath}";
+    const picked = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-STA", "-Command", script],
+      { encoding: "utf8", windowsHide: true, timeout: 120_000 }
+    );
+    if (picked.error) throw picked.error;
+    const selected = `${picked.stdout ?? ""}`.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? "";
+    sendJson(response, 200, { cancelled: !selected, workspacePath: selected || null });
+    return;
+  }
+  if (url.pathname === "/api/settings/ai" && request.method === "GET") {
+    sendJson(response, 200, { settings: runtime.aiSettings.publicSettings() });
+    return;
+  }
+  if (url.pathname === "/api/settings/ai" && request.method === "PUT") {
+    const body = await readJson<Parameters<typeof runtime.aiSettings.save>[0]>(request);
+    sendJson(response, 200, { settings: runtime.aiSettings.save(body) });
     return;
   }
   const screenshotRoute = /^\/api\/labs\/sessions\/([^/]+)\/screenshots\/(start|result)$/.exec(url.pathname);
@@ -373,7 +430,8 @@ async function handleApi(
       tournaments: runtime.tournaments.list(projectId),
       designHealth,
       simulation,
-      doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() }
+      doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() },
+      aiSettings: runtime.aiSettings.publicSettings()
     });
     return;
   }

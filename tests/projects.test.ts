@@ -37,6 +37,7 @@ test("project lifecycle supports create, clone graph-only template, rename, arch
     assert.equal(blank.revision, 1);
     assert.equal(blank.isSample, false);
     assert.equal(blank.description, "单人项目");
+    assert.ok(blank.workspacePath?.startsWith(path.join(root, "workspaces")));
     runtime.graph.setActiveProjectId(blank.id);
     assert.equal(runtime.graph.getActiveProjectId(), blank.id);
     assert.equal(runtime.graph.getNodes(blank.id).length, 0);
@@ -44,6 +45,7 @@ test("project lifecycle supports create, clone graph-only template, rename, arch
     const pulse = runtime.graph.cloneProject(runtime.pulseProjectId, "节拍新作", "从 Pulse 开始");
     assert.equal(pulse.isSample, false);
     assert.equal(pulse.revision, 2);
+    assert.ok(pulse.workspacePath?.startsWith(path.join(root, "workspaces")));
     const sourceState = runtime.graph.getState(runtime.pulseProjectId);
     const clonedState = runtime.graph.getState(pulse.id);
     assert.equal(clonedState.nodes.length, sourceState.nodes.length);
@@ -81,6 +83,16 @@ test("project lifecycle supports create, clone graph-only template, rename, arch
       proposal: (await runtime.director.propose("试试节拍", clonedState))
     });
     assert.ok(scenario.id);
+    const materialized = runtime.pulseLab.materialize(scenario.id);
+    assert.ok(materialized.prototypeDir.startsWith(pulse.workspacePath!));
+    const customWorkspace = path.join(root, "custom-projects", "renamed-project");
+    const updatedWorkspace = runtime.graph.updateProjectWorkspace(blank.id, customWorkspace);
+    assert.equal(updatedWorkspace.workspacePath, customWorkspace);
+    assert.equal(path.dirname(customWorkspace), path.dirname(updatedWorkspace.workspacePath!));
+    assert.throws(
+      () => runtime.graph.cloneProject(runtime.pulseProjectId, "目录冲突", "", customWorkspace),
+      /已被项目/
+    );
     assert.throws(() => runtime.graph.deleteProject(pulse.id, pulse.name), /先归档/);
     runtime.graph.archiveProject(pulse.id);
     assert.throws(() => runtime.graph.deleteProject(pulse.id, "错误名称"), /不一致/);

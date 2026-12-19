@@ -5,6 +5,7 @@ import {
   Activity,
   Archive,
   ArrowRight,
+  Bot,
   Boxes,
   Check,
   ChevronDown,
@@ -28,6 +29,7 @@ import {
   Radio,
   RotateCcw,
   Send,
+  Settings2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -37,7 +39,7 @@ import {
   X
 } from "lucide-react";
 
-type View = "studio" | "iterations" | "experiments" | "production" | "evidence" | "release";
+type View = "studio" | "iterations" | "experiments" | "production" | "evidence" | "release" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -419,10 +421,17 @@ type ProjectSummary = {
   description: string;
   isSample: boolean;
   archivedAt: string | null;
+  workspacePath: string | null;
   stage: string;
   revision: number;
   createdAt: string;
   updatedAt: string;
+};
+type AISettingsPublic = {
+  provider: "demo" | "openai" | "codex" | "claude_code";
+  openai: { baseUrl: string; model: string; hasApiKey: boolean; apiKeyHint: string };
+  codex: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
+  claudeCode: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
 };
 type StatePayload = {
   project: ProjectSummary;
@@ -454,6 +463,7 @@ type StatePayload = {
   };
   simulation: SimulationReport | null;
   doctor: { godot: Doctor; itch: Doctor };
+  aiSettings: AISettingsPublic;
 };
 type Proposal = {
   mode: string;
@@ -489,7 +499,8 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "studio", label: "Director Studio", note: "共创与校验", icon: Compass },
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
-  { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 }
+  { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
+  { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
 
 const typeLabel: Record<string, string> = {
@@ -536,6 +547,13 @@ function traceSignalLabel(signal: TraceSignal): string {
   return "无法判断";
 }
 
+function providerLabel(provider: AISettingsPublic["provider"]): string {
+  if (provider === "openai") return "OpenAI 兼容 API";
+  if (provider === "codex") return "本地 Codex CLI";
+  if (provider === "claude_code") return "本地 Claude Code";
+  return "本地确定性 Director";
+}
+
 export function App() {
   const [view, setView] = useState<View>("studio");
   const [state, setState] = useState<StatePayload | null>(null);
@@ -547,11 +565,24 @@ export function App() {
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectDescription, setNewProjectDescription] = useState("");
   const [newProjectTemplateId, setNewProjectTemplateId] = useState("blank");
+  const [newProjectWorkspace, setNewProjectWorkspace] = useState("");
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState("");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [projectActionMessage, setProjectActionMessage] = useState<string | null>(null);
+  const [aiProvider, setAiProvider] = useState<AISettingsPublic["provider"]>("demo");
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState("https://api.openai.com/v1");
+  const [openaiModel, setOpenaiModel] = useState("gpt-4.1-mini");
+  const [openaiApiKey, setOpenaiApiKey] = useState("");
+  const [clearOpenaiKey, setClearOpenaiKey] = useState(false);
+  const [codexCommand, setCodexCommand] = useState("codex");
+  const [codexModel, setCodexModel] = useState("");
+  const [claudeCommand, setClaudeCommand] = useState("claude");
+  const [claudeModel, setClaudeModel] = useState("");
+  const [workspaceDraft, setWorkspaceDraft] = useState("");
+  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -708,7 +739,8 @@ export function App() {
         body: JSON.stringify({
           name: newProjectName,
           description: newProjectDescription,
-          templateId: newProjectTemplateId
+          templateId: newProjectTemplateId,
+          workspacePath: newProjectWorkspace.trim() || undefined
         })
       });
       const next = await api<StatePayload>(`/api/state?projectId=${encodeURIComponent(created.project.id)}`);
@@ -719,6 +751,7 @@ export function App() {
       setNewProjectName("");
       setNewProjectDescription("");
       setNewProjectTemplateId("blank");
+      setNewProjectWorkspace("");
       resetWorkspaceForNewProject(created.project);
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : String(createError));
@@ -837,6 +870,88 @@ export function App() {
     }
   }
 
+  async function saveAISettings() {
+    if (busy || savingSettings) return;
+    setSavingSettings(true);
+    setError(null);
+    setSettingsMessage(null);
+    try {
+      const payload = await api<{ settings: AISettingsPublic }>("/api/settings/ai", {
+        method: "PUT",
+        body: JSON.stringify({
+          provider: aiProvider,
+          openai: {
+            baseUrl: openaiBaseUrl,
+            model: openaiModel,
+            apiKey: openaiApiKey,
+            clearApiKey: clearOpenaiKey
+          },
+          codex: { command: codexCommand, model: codexModel },
+          claudeCode: { command: claudeCommand, model: claudeModel }
+        })
+      });
+      setState((current) => (current ? { ...current, aiSettings: payload.settings } : current));
+      setOpenaiApiKey("");
+      setClearOpenaiKey(false);
+      setSettingsMessage(`已保存 AI 配置：${providerLabel(payload.settings.provider)}。下一轮 Director 请求立即生效。`);
+    } catch (settingsError) {
+      setError(settingsError instanceof Error ? settingsError.message : String(settingsError));
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function pickDirectory(initialPath: string): Promise<string | null> {
+    try {
+      const picked = await api<{ cancelled: boolean; workspacePath: string | null }>("/api/system/pick-directory", {
+        method: "POST",
+        body: JSON.stringify({ initialPath })
+      });
+      return picked.cancelled ? null : picked.workspacePath;
+    } catch (pickError) {
+      setError(pickError instanceof Error ? pickError.message : String(pickError));
+      return null;
+    }
+  }
+
+  async function chooseWorkspaceDirectory() {
+    const selected = await pickDirectory(workspaceDraft);
+    if (selected) setWorkspaceDraft(selected);
+  }
+
+  async function saveWorkspaceDirectory() {
+    if (!state || busy || !workspaceDraft.trim()) return;
+    setBusy(true);
+    setError(null);
+    setSettingsMessage(null);
+    try {
+      const payload = await api<{ project: ProjectSummary; projects: ProjectSummary[] }>(
+        `/api/projects/${encodeURIComponent(state.project.id)}/workspace`,
+        { method: "POST", body: JSON.stringify({ workspacePath: workspaceDraft }) }
+      );
+      await refresh(state.project.id);
+      setProjects(payload.projects);
+      setWorkspaceDraft(payload.project.workspacePath ?? "");
+      setSettingsMessage(`项目工作目录已更新：${payload.project.workspacePath}`);
+    } catch (workspaceError) {
+      setError(workspaceError instanceof Error ? workspaceError.message : String(workspaceError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openWorkspaceDirectory() {
+    if (!state) return;
+    try {
+      await api(`/api/projects/${encodeURIComponent(state.project.id)}/open-folder`, {
+        method: "POST",
+        body: "{}"
+      });
+    } catch (openError) {
+      setError(openError instanceof Error ? openError.message : String(openError));
+    }
+  }
+
   useEffect(() => {
     let active = true;
     let heartbeatTimer: number | null = null;
@@ -925,6 +1040,37 @@ export function App() {
     const scroller = messagesRef.current;
     if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   }, [messages, busy]);
+
+  useEffect(() => {
+    const settings = state?.aiSettings;
+    if (!settings) return;
+    setAiProvider(settings.provider);
+    setOpenaiBaseUrl(settings.openai.baseUrl);
+    setOpenaiModel(settings.openai.model);
+    setOpenaiApiKey("");
+    setClearOpenaiKey(false);
+    setCodexCommand(settings.codex.command);
+    setCodexModel(settings.codex.model);
+    setClaudeCommand(settings.claudeCode.command);
+    setClaudeModel(settings.claudeCode.model);
+  }, [
+    state?.aiSettings?.provider,
+    state?.aiSettings?.openai.baseUrl,
+    state?.aiSettings?.openai.model,
+    state?.aiSettings?.openai.hasApiKey,
+    state?.aiSettings?.codex.command,
+    state?.aiSettings?.codex.model,
+    state?.aiSettings?.claudeCode.command,
+    state?.aiSettings?.claudeCode.model
+  ]);
+
+  useEffect(() => {
+    setWorkspaceDraft(state?.project.workspacePath ?? "");
+  }, [state?.project.id, state?.project.workspacePath]);
+
+  useEffect(() => {
+    setSettingsMessage(null);
+  }, [state?.project.id]);
 
   useEffect(() => {
     if (!projectCenterOpen) return;
@@ -1649,6 +1795,7 @@ export function App() {
             <button className={projectPanel === "archived" ? "active" : ""} onClick={() => setProjectPanel("archived")}>已归档 <span>{archivedProjects.length}</span></button>
           </nav>
           {projectActionMessage && <div className="project-action-message"><Check size={14} />{projectActionMessage}</div>}
+          {error && <div className="project-action-error"><CircleAlert size={14} /><span>{error}</span><button aria-label="关闭错误提示" onClick={() => setError(null)}><X size={14} /></button></div>}
 
           {projectPanel === "create" && (
             <div className="project-create-panel">
@@ -1659,6 +1806,14 @@ export function App() {
               <label className="project-field">
                 <span>一句说明（可选）</span>
                 <textarea rows={2} value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder="只写这个项目最值得验证的体验，不需要商业计划书。" />
+              </label>
+              <label className="project-field">
+                <span>项目工作目录（可选）</span>
+                <div className="workspace-input-row">
+                  <input value={newProjectWorkspace} onChange={(event) => setNewProjectWorkspace(event.target.value)} placeholder="留空自动创建到 workspaces/<项目ID>" />
+                  <button type="button" onClick={() => void pickDirectory(newProjectWorkspace).then((selected) => { if (selected) setNewProjectWorkspace(selected); })}><FolderOpen size={13} />选择目录</button>
+                </div>
+                <small>后续 Godot 微原型、游戏代码和设计产物会写入该项目目录。</small>
               </label>
               <div className="project-template-label"><strong>起点模板</strong><small>从示例模板创建时只复制意图图与关系，不复制场景、实验、证据或运行数据。</small></div>
               <div className="project-template-grid">
@@ -1727,6 +1882,7 @@ export function App() {
                         <div className="project-card-title"><strong>{project.name}</strong>{state?.project.id === project.id && <span>当前项目</span>}</div>
                         <p>{project.description || "没有项目说明"}</p>
                         <small>{project.stage} · rev {project.revision} · 更新于 {displayDate(project.updatedAt)}</small>
+                        <code className="project-workspace-path">{project.workspacePath ?? "未配置工作目录"}</code>
                       </div>
                       {editingProjectId === project.id ? (
                         <div className="project-rename-form">
@@ -1754,6 +1910,7 @@ export function App() {
                         <div className="project-card-title"><strong>{project.name}</strong><span className="sample-badge">示例</span>{state?.project.id === project.id && <span>当前查看</span>}</div>
                         <p>{project.description}</p>
                         <small>{project.stage} · rev {project.revision} · 仅作演示与模板</small>
+                        <code className="project-workspace-path">{project.workspacePath ?? "模板目录未配置"}</code>
                       </div>
                       <div className="project-card-actions">
                         <button className="open" disabled={busy} onClick={() => void switchProject(project.id)}><FolderOpen size={13} />打开示例</button>
@@ -2859,6 +3016,87 @@ export function App() {
                 <div><small>03 · M3</small><strong>Unlisted itch.io</strong><span>人工 GO → Butler → 哈希核对 → 一次补丁发布</span></div>
               </div>
             </section>
+          </div>
+        )}
+
+        {view === "settings" && state && (
+          <div className="wide-view settings-view">
+            <section className="settings-hero">
+              <div>
+                <small>LOCAL ENVIRONMENT</small>
+                <h2>环境设置</h2>
+                <p>配置 Director 的 AI 提供方，以及当前项目的工作空间目录。设置只保存在本机。</p>
+              </div>
+              <span className="settings-current-provider"><Bot size={15} />当前：{providerLabel(state.aiSettings.provider)}</span>
+            </section>
+            <div className="settings-grid">
+              <section className="settings-card ai-settings-card">
+                <div className="settings-card-head"><div><Bot size={18} /><strong>AI 提供方</strong></div><small>下一轮 Director 请求生效</small></div>
+                <div className="ai-provider-grid">
+                  {([
+                    ["demo", "本地确定性", "无需网络或密钥；使用内置规则与模板"],
+                    ["openai", "OpenAI 兼容 API", "配置 Base URL、模型与 API Key"],
+                    ["codex", "本地 Codex CLI", "复用本机 Codex 登录与额度"],
+                    ["claude_code", "本地 Claude Code", "复用本机 Claude Code 登录"]
+                  ] as const).map(([id, label, detail]) => (
+                    <button key={id} type="button" className={`ai-provider-option ${aiProvider === id ? "active" : ""}`} onClick={() => setAiProvider(id)}>
+                      <strong>{label}</strong><small>{detail}</small>
+                      {id === "codex" && <em className={state.aiSettings.codex.available && state.aiSettings.codex.authenticated !== false ? "available" : "missing"}>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "已安装 · 未登录" : `已检测 · ${state.aiSettings.codex.version?.match(/\d+\.\d+\.\d+/)?.[0] ?? "可用"}`) : "未检测到 CLI"}</em>}
+                      {id === "claude_code" && <em className={state.aiSettings.claudeCode.available && state.aiSettings.claudeCode.authenticated !== false ? "available" : "missing"}>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "已安装 · 未登录" : `已检测 · ${state.aiSettings.claudeCode.version?.match(/\d+\.\d+\.\d+/)?.[0] ?? "可用"}`) : "未检测到 CLI"}</em>}
+                    </button>
+                  ))}
+                </div>
+
+                {aiProvider === "openai" && (
+                  <div className="settings-form-grid">
+                    <label><span>API Base URL</span><input value={openaiBaseUrl} onChange={(event) => setOpenaiBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" /></label>
+                    <label><span>模型</span><input value={openaiModel} onChange={(event) => setOpenaiModel(event.target.value)} placeholder="gpt-4.1-mini" /></label>
+                    <label className="settings-wide"><span>API Key</span><input type="password" value={openaiApiKey} disabled={clearOpenaiKey} onChange={(event) => setOpenaiApiKey(event.target.value)} placeholder={state.aiSettings.openai.hasApiKey ? `已保存 ${state.aiSettings.openai.apiKeyHint}；留空保持不变` : "输入 API Key"} /></label>
+                    {state.aiSettings.openai.hasApiKey && <label className="settings-checkbox"><input type="checkbox" checked={clearOpenaiKey} onChange={(event) => setClearOpenaiKey(event.target.checked)} />清除已保存的 API Key</label>}
+                    <p className="settings-wide settings-note">仅 Director 请求使用该凭据；不会写入项目源码、Worker 环境或发布适配器。</p>
+                  </div>
+                )}
+                {aiProvider === "codex" && (
+                  <div className="settings-form-grid">
+                    <label><span>Codex 命令</span><input value={codexCommand} onChange={(event) => setCodexCommand(event.target.value)} placeholder="codex" /></label>
+                    <label><span>模型覆盖（可选）</span><input value={codexModel} onChange={(event) => setCodexModel(event.target.value)} placeholder="留空使用本机默认" /></label>
+                    <div className="settings-wide cli-probe"><strong>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "Codex CLI 已安装，但尚未登录" : "本机 Codex 已就绪") : "未检测到 Codex CLI"}</strong><code>{state.aiSettings.codex.detectedPath ?? "请填写可执行命令或完整路径"}</code><small>{!state.aiSettings.codex.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.codex.authenticated === false ? "请先在终端运行 codex login，再保存配置。" : "以只读沙箱运行，只返回 DesignPatch JSON；不会修改文件。"}</small></div>
+                  </div>
+                )}
+                {aiProvider === "claude_code" && (
+                  <div className="settings-form-grid">
+                    <label><span>Claude Code 命令</span><input value={claudeCommand} onChange={(event) => setClaudeCommand(event.target.value)} placeholder="claude" /></label>
+                    <label><span>模型覆盖（可选）</span><input value={claudeModel} onChange={(event) => setClaudeModel(event.target.value)} placeholder="留空使用本机默认" /></label>
+                    <div className="settings-wide cli-probe"><strong>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "Claude Code 已安装，但尚未登录" : "本机 Claude Code 已就绪") : "未检测到 Claude Code CLI"}</strong><code>{state.aiSettings.claudeCode.detectedPath ?? "请填写可执行命令或完整路径"}</code><small>{!state.aiSettings.claudeCode.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.claudeCode.authenticated === false ? "请先在终端运行 claude auth login，再重新保存配置。" : "以 restricted + 禁用工具模式运行，只返回 DesignPatch JSON。"}</small></div>
+                  </div>
+                )}
+                <div className="settings-actions">
+                  <button className="settings-save" disabled={busy || savingSettings} onClick={() => void saveAISettings()}><Check size={14} />{savingSettings ? "保存中…" : "保存 AI 配置"}</button>
+                  <small>同一台电脑上的项目共用这份 AI 配置。</small>
+                </div>
+              </section>
+
+              <section className="settings-card workspace-settings-card">
+                <div className="settings-card-head"><div><FolderOpen size={18} /><strong>项目工作目录</strong></div><small>{state.project.name}</small></div>
+                <p className="workspace-description">当前项目后续的 Godot 微原型、游戏代码与设计产物统一写入此目录。不同项目应使用不同目录。</p>
+                <label className="settings-workspace-path"><span>绝对路径</span><input value={workspaceDraft} disabled={state.project.isSample} onChange={(event) => setWorkspaceDraft(event.target.value)} /></label>
+                {state.project.isSample && <p className="settings-note">这是只读示例模板。以它为模板新建项目后，可配置自己的目录。</p>}
+                {!state.project.isSample && (
+                  <>
+                    <div className="workspace-actions">
+                      <button disabled={busy} onClick={() => void chooseWorkspaceDirectory()}><FolderOpen size={14} />选择目录</button>
+                      <button className="settings-save" disabled={busy || !workspaceDraft.trim()} onClick={() => void saveWorkspaceDirectory()}><Check size={14} />保存目录</button>
+                      <button disabled={busy || !state.project.workspacePath} onClick={() => void openWorkspaceDirectory()}><FolderKanban size={14} />在资源管理器打开</button>
+                    </div>
+                    <div className="workspace-generated-example">
+                      <small>自动生成位置示例</small>
+                      <code>{state.project.workspacePath}\labs\pulse-timing\&lt;scenario&gt;\rN</code>
+                    </div>
+                  </>
+                )}
+                {settingsMessage && <div className="settings-success"><Check size={14} />{settingsMessage}</div>}
+              </section>
+            </div>
           </div>
         )}
       </main>

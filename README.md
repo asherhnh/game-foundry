@@ -50,6 +50,9 @@ outputs\启动 Game Foundry.exe
 - 支持重命名、归档、恢复；永久删除只允许已归档用户项目，并必须输入准确项目名确认。
 - 当前项目保存在服务端 `meta`，刷新或重新启动仍回到上次项目；归档当前项目后自动切到最近用户项目，否则回首页。
 - 示例项目不可重命名、归档或删除；可以主动查看或以其为模板新建。
+- 每个项目有独立工作目录。新建时可选择目录；留空自动创建到 `workspaces/<项目ID>`。也可在“环境设置”里修改当前项目目录、从系统目录选择器挑选，或直接在资源管理器打开。
+- 后续生成的 Godot 微原型与设计产物写入当前项目目录的 `labs/` 等子目录；归档或永久删除只清理平台数据，不会替你删除工作目录里的源码与素材。
+- 三个内置示例使用 `.foundry/sample-workspaces/` 下的隔离目录，避免示例实验污染你的正式项目。
 
 也可以手动运行：
 
@@ -154,7 +157,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 48 项自动测试
+pnpm test                 # 当前 50 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -162,13 +165,14 @@ pnpm run m0               # 查看发布前 M0 阻塞项
 pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
 pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
 pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档、恢复、确认删除
+pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
@@ -180,16 +184,23 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
 
-### 可选大模型配置
+### 环境设置：AI 提供方与项目目录
 
-默认 Director 为确定性本地模式，不需要 API Key。配置 OpenAI 兼容接口后，模型仍只能输出提案，必须通过 Schema、CAS、规则和证据检查。
+左侧进入 **环境设置**，无需改 `.env` 或重启：
 
-```powershell
-$env:OPENAI_API_KEY = "..."
-$env:OPENAI_BASE_URL = "https://api.openai.com/v1"
-$env:OPENAI_MODEL = "gpt-4.1-mini"
-pnpm run dev:server
-```
+| 提供方 | 配置方式 | 适用场景 |
+|---|---|---|
+| 本地确定性 | 无需网络或密钥 | 离线验收完整流程，结果可重复 |
+| OpenAI 兼容 API | Base URL、模型、API Key | OpenAI 或兼容 `/chat/completions` 的服务 |
+| 本地 Codex CLI | 自动探测 `codex`，可改命令/模型 | 复用本机 Codex 登录与额度 |
+| 本地 Claude Code | 自动探测 `claude`，可改命令/模型 | 需要先执行 `claude auth login` |
+
+- 环境设置会区分“未安装 / 已安装未登录 / 已就绪”，并显示探测到的实际路径与版本。
+- API Key 只保存在本机工作台数据库，前端只看到是否已配置和末四位；清除后不写入项目源码、Worker 或发布适配器。
+- 模型只生成受 Schema 校验的 `DesignPatch`，不能绕过 CAS、硬规则、证据或人工决策。
+- 默认模型调用超时 5 分钟；可用 `FOUNDRY_AI_TIMEOUT_MS` 覆盖。
+- 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 仍可作为首次启动前的默认值。
+- 当前验收：本机 Codex CLI 的已保存配置已真实返回合法机制提案；OpenAI 兼容路径通过本地模拟服务验证；本机 Claude Code 探测成功，登录后即可选用。
 
 ### 文档
 
@@ -234,6 +245,27 @@ pnpm run dev:server
 - Creating from a sample copies only the intent graph and edges, never scenarios, experiments, traces, evidence, tournaments or audit run data.
 - User projects support rename, soft archive, restore and confirmed permanent deletion. Samples are read-only templates.
 - The active project is persisted server-side and restored after reload/restart.
+- Every project has its own workspace. Pick one while creating, or leave it blank to auto-create `workspaces/<projectId>`; change it later in **Environment Settings**, choose a folder through the native dialog, or open it in Explorer.
+- Generated Godot micro-prototypes and design artifacts go under the current project workspace (for example `labs/`). Archiving or permanently deleting a project removes platform records only; it never deletes your source files or assets.
+- Built-in samples use isolated directories under `.foundry/sample-workspaces/`.
+
+### Environment Settings: AI provider and project workspace
+
+Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
+
+| Provider | Configuration | When to use |
+|---|---|---|
+| Local deterministic | None | Offline, repeatable process verification |
+| OpenAI-compatible API | Base URL, model, API key | OpenAI or any compatible `/chat/completions` endpoint |
+| Local Codex CLI | Auto-detected `codex`; command/model overrides | Reuse the local Codex login and quota |
+| Local Claude Code | Auto-detected `claude`; run `claude auth login` first | Reuse the local Claude Code login and quota |
+
+- The UI separates **not installed / installed but not logged in / ready**, and shows the detected executable path and version.
+- The API key stays in the local workbench database. The browser sees only `hasApiKey` and the last four characters; the key is never sent to project code, Workers or release adapters.
+- Model output is still only a schema-validated `DesignPatch`; it cannot bypass CAS, hard rules, evidence or human decisions.
+- Default model timeout is 5 minutes; override with `FOUNDRY_AI_TIMEOUT_MS`.
+- `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL` remain available as first-run defaults.
+- Verified here: the saved local Codex CLI path returned a valid real proposal; the OpenAI-compatible path passed against a local mock endpoint; Claude Code was detected as installed but not logged in, so login is the only remaining local step.
 
 ### Three real Godot mechanisms
 
@@ -268,13 +300,15 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 ```powershell
 pnpm test
 pnpm build
+pnpm run smoke:projects-ui
+pnpm run smoke:settings-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 48 passing tests. Three isolated browser smokes cover project lifecycle, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 50 passing tests. Four isolated browser smokes cover project lifecycle, environment settings/workspace configuration, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 

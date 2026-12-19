@@ -88,7 +88,13 @@ export class PulseLabService {
     if (scenario.status !== "open") throw new Error("Only open scenarios can be materialized.");
     const parameters = parametersFromPulseScenario(scenario);
     const safeId = scenario.id.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const prototypeDir = path.join(this.rootDir, ".foundry", "pulse-labs", safeId, `r${scenario.previewRevision}`);
+    const prototypeDir = path.join(
+      this.iterations.workspaceFor(scenario.projectId),
+      "labs",
+      "pulse-timing",
+      safeId,
+      `r${scenario.previewRevision}`
+    );
     mkdirSync(prototypeDir, { recursive: true });
     writeFileSync(path.join(prototypeDir, "project.godot"), projectGodot(), "utf8");
     writeFileSync(path.join(prototypeDir, "main.tscn"), mainScene(), "utf8");

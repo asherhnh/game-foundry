@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import {
   DesignPatch,
@@ -37,6 +39,7 @@ type ProjectRow = {
   description: string;
   is_sample: number;
   archived_at: string | null;
+  workspace_path: string | null;
   stage: string;
   revision: number;
   created_at: string;
@@ -117,6 +120,7 @@ function mapProject(row: ProjectRow): Project {
     description: row.description ?? "",
     isSample: Boolean(row.is_sample),
     archivedAt: row.archived_at ?? null,
+    workspacePath: row.workspace_path ?? null,
     stage: row.stage,
     revision: Number(row.revision),
     createdAt: row.created_at,
@@ -129,8 +133,14 @@ function findingKey(finding: RuleFinding): string {
 }
 
 export class GraphService {
-  constructor(private readonly database: FoundryDatabase) {
+  private readonly appRoot?: string;
+
+  constructor(private readonly database: FoundryDatabase, appRoot?: string) {
+    this.appRoot =
+      appRoot ??
+      (database.filePath !== ":memory:" ? path.dirname(path.dirname(database.filePath)) : undefined);
     this.markBuiltInSamples();
+    this.backfillWorkspaces();
     for (const project of this.listProjects()) {
       const existing = this.database.db
         .prepare("SELECT 1 FROM graph_revisions WHERE project_id = ? AND revision = ?")
@@ -144,10 +154,15 @@ export class GraphService {
   createProject(
     name: string,
     id = `project_${randomUUID().slice(0, 8)}`,
-    options: { description?: string; isSample?: boolean } = {}
+    options: { description?: string; isSample?: boolean; workspacePath?: string } = {}
   ): Project {
     const normalizedName = name.trim();
     if (!normalizedName) throw new Error("Project name is required.");
+    const workspacePath = this.resolveWorkspacePath(
+      id,
+      options.isSample === true,
+      options.workspacePath
+    );
     const timestamp = nowIso();
     const project: Project = {
       id,
@@ -155,6 +170,7 @@ export class GraphService {
       description: options.description?.trim() ?? "",
       isSample: options.isSample === true,
       archivedAt: null,
+      workspacePath,
       stage: "G0",
       revision: 1,
       createdAt: timestamp,
@@ -163,10 +179,10 @@ export class GraphService {
     this.database.transaction(() => {
       this.database.db
         .prepare(
-          `INSERT INTO projects(id, name, description, is_sample, archived_at, stage, revision, created_at, updated_at)
-           VALUES (?, ?, ?, ?, NULL, 'G0', 1, ?, ?)`
+          `INSERT INTO projects(id, name, description, is_sample, archived_at, workspace_path, stage, revision, created_at, updated_at)
+           VALUES (?, ?, ?, ?, NULL, ?, 'G0', 1, ?, ?)`
         )
-        .run(id, normalizedName, project.description, project.isSample ? 1 : 0, timestamp, timestamp);
+        .run(id, normalizedName, project.description, project.isSample ? 1 : 0, workspacePath, timestamp, timestamp);
       this.writeRevisionSnapshot({ project, nodes: [], edges: [] }, "project.create", id, "System", timestamp);
     });
     return project;
@@ -201,6 +217,84 @@ export class GraphService {
       "UPDATE projects SET is_sample = 1, description = ? WHERE id = ?"
     );
     for (const [id, description] of samples) update.run(description, id);
+  }
+
+  private defaultWorkspacePath(projectId: string, isSample: boolean): string | null {
+    if (!this.appRoot) return null;
+    return isSample
+      ? path.join(this.appRoot, ".foundry", "sample-workspaces", projectId)
+      : path.join(this.appRoot, "workspaces", projectId);
+  }
+
+  private normalizeWorkspacePath(projectId: string, rawPath: string): string {
+    const trimmed = rawPath.trim();
+    if (!trimmed) throw new Error("项目目录不能为空。");
+    if (!path.isAbsolute(trimmed)) throw new Error("项目目录必须使用绝对路径。");
+    const normalized = path.resolve(trimmed);
+    const root = normalized === path.parse(normalized).root;
+    if (root) throw new Error("不能把磁盘根目录直接作为项目目录。");
+    try {
+      const stats = statSync(normalized);
+      if (!stats.isDirectory()) throw new Error("项目目录路径指向了文件。");
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("指向了文件")) throw error;
+    }
+    mkdirSync(normalized, { recursive: true });
+    const duplicate = this.database.db
+      .prepare(
+        `SELECT id, name FROM projects
+         WHERE lower(workspace_path) = lower(?) AND id != ? AND is_sample = 0 LIMIT 1`
+      )
+      .get(normalized, projectId) as { id: string; name: string } | undefined;
+    if (duplicate) throw new Error(`该目录已被项目「${duplicate.name}」使用。`);
+    return normalized;
+  }
+
+  private resolveWorkspacePath(projectId: string, isSample: boolean, requested?: string): string | null {
+    if (isSample) {
+      const samplePath = this.defaultWorkspacePath(projectId, true);
+      if (samplePath) mkdirSync(samplePath, { recursive: true });
+      return samplePath;
+    }
+    if (requested?.trim()) return this.normalizeWorkspacePath(projectId, requested);
+    const defaultPath = this.defaultWorkspacePath(projectId, false);
+    if (defaultPath) mkdirSync(defaultPath, { recursive: true });
+    return defaultPath;
+  }
+
+  private backfillWorkspaces(): void {
+    const rows = this.database.db
+      .prepare("SELECT id, is_sample, workspace_path FROM projects WHERE workspace_path IS NULL OR workspace_path = ''")
+      .all() as Array<{ id: string; is_sample: number; workspace_path: string | null }>;
+    const update = this.database.db.prepare("UPDATE projects SET workspace_path = ? WHERE id = ?");
+    for (const row of rows) {
+      const workspace = this.defaultWorkspacePath(row.id, Boolean(row.is_sample));
+      if (!workspace) continue;
+      mkdirSync(workspace, { recursive: true });
+      update.run(workspace, row.id);
+    }
+  }
+
+  updateProjectWorkspace(projectId: string, rawPath: string): Project {
+    const current = this.getProject(projectId);
+    if (current.isSample) throw new Error("示例项目使用内部模板目录，不可修改。");
+    const workspacePath = this.normalizeWorkspacePath(projectId, rawPath);
+    const timestamp = nowIso();
+    this.database.transaction(() => {
+      this.database.db
+        .prepare("UPDATE projects SET workspace_path = ?, updated_at = ? WHERE id = ?")
+        .run(workspacePath, timestamp, projectId);
+      this.appendAudit(
+        projectId,
+        current.revision,
+        "User via Project Center",
+        "project.workspace",
+        projectId,
+        { from: current.workspacePath, to: workspacePath },
+        timestamp
+      );
+    });
+    return this.getProject(projectId);
   }
 
   private normalizeProjectName(projectId: string | null, rawName: string): string {
@@ -309,13 +403,14 @@ export class GraphService {
     });
   }
 
-  cloneProject(templateId: string, rawName: string, description = ""): Project {
+  cloneProject(templateId: string, rawName: string, description = "", workspacePath?: string): Project {
     const source = this.getState(templateId);
     const name = this.normalizeProjectName(null, rawName);
     return this.database.transaction(() => {
       const project = this.createProject(name, `project_${randomUUID().slice(0, 8)}`, {
         description: description.trim() || `基于「${source.project.name}」模板创建`,
-        isSample: false
+        isSample: false,
+        workspacePath
       });
       if (!source.nodes.length) return project;
       this.applyPatch(

@@ -1,0 +1,212 @@
+import { spawnSync } from "node:child_process";
+import { FoundryDatabase, parseJson } from "../core/database.js";
+import { commandInvocation, readVersion, resolveExecutableCommand } from "../adapters/tools.js";
+
+export type AIProviderKind = "demo" | "openai" | "codex" | "claude_code";
+
+export type AISettings = {
+  provider: AIProviderKind;
+  openai: {
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+  };
+  codex: {
+    command: string;
+    model: string;
+  };
+  claudeCode: {
+    command: string;
+    model: string;
+  };
+};
+
+export type AISettingsPublic = {
+  provider: AIProviderKind;
+  openai: {
+    baseUrl: string;
+    model: string;
+    hasApiKey: boolean;
+    apiKeyHint: string;
+  };
+  codex: {
+    command: string;
+    model: string;
+    available: boolean;
+    authenticated: boolean | null;
+    detectedPath: string | null;
+    version: string | null;
+  };
+  claudeCode: {
+    command: string;
+    model: string;
+    available: boolean;
+    authenticated: boolean | null;
+    detectedPath: string | null;
+    version: string | null;
+  };
+};
+
+const SETTINGS_KEY = "ai.settings.v1";
+const PROVIDERS: AIProviderKind[] = ["demo", "openai", "codex", "claude_code"];
+
+export class AISettingsService {
+  private readonly detectionCache = new Map<
+    string,
+    { available: boolean; authenticated: boolean | null; path: string | null; version: string | null }
+  >();
+
+  constructor(private readonly database: FoundryDatabase) {}
+
+  private stored(): Partial<AISettings> {
+    const row = this.database.db
+      .prepare("SELECT value FROM meta WHERE key = ?")
+      .get(SETTINGS_KEY) as { value: string } | undefined;
+    return parseJson<Partial<AISettings>>(row?.value, {});
+  }
+
+  get(): AISettings {
+    const stored = this.stored();
+    const provider =
+      stored.provider && PROVIDERS.includes(stored.provider)
+        ? stored.provider
+        : process.env.OPENAI_API_KEY
+          ? "openai"
+          : "demo";
+    return {
+      provider,
+      openai: {
+        apiKey: stored.openai?.apiKey || process.env.OPENAI_API_KEY || "",
+        baseUrl: stored.openai?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+        model: stored.openai?.model || process.env.OPENAI_MODEL || "gpt-4.1-mini"
+      },
+      codex: {
+        command: stored.codex?.command || process.env.FOUNDRY_CODEX_BIN || "codex",
+        model: stored.codex?.model || ""
+      },
+      claudeCode: {
+        command: stored.claudeCode?.command || process.env.FOUNDRY_CLAUDE_BIN || "claude",
+        model: stored.claudeCode?.model || ""
+      }
+    };
+  }
+
+  publicSettings(): AISettingsPublic {
+    const settings = this.get();
+    const codex = this.detect("codex", settings.codex.command);
+    const claude = this.detect("claude_code", settings.claudeCode.command);
+    const key = settings.openai.apiKey;
+    return {
+      provider: settings.provider,
+      openai: {
+        baseUrl: settings.openai.baseUrl,
+        model: settings.openai.model,
+        hasApiKey: Boolean(key),
+        apiKeyHint: key ? `••••${key.slice(-4)}` : ""
+      },
+      codex: {
+        command: settings.codex.command,
+        model: settings.codex.model,
+        available: codex.available,
+        authenticated: codex.authenticated,
+        detectedPath: codex.path,
+        version: codex.version
+      },
+      claudeCode: {
+        command: settings.claudeCode.command,
+        model: settings.claudeCode.model,
+        available: claude.available,
+        authenticated: claude.authenticated,
+        detectedPath: claude.path,
+        version: claude.version
+      }
+    };
+  }
+
+  private detect(kind: "codex" | "claude_code", command: string): {
+    available: boolean;
+    authenticated: boolean | null;
+    path: string | null;
+    version: string | null;
+  } {
+    const cacheKey = `${kind}:${command}`;
+    const cached = this.detectionCache.get(cacheKey);
+    if (cached) return cached;
+    const resolved = resolveExecutableCommand(command);
+    if (!resolved) {
+      const missing = { available: false, authenticated: null, path: null, version: null };
+      this.detectionCache.set(cacheKey, missing);
+      return missing;
+    }
+    const version = readVersion(resolved, ["--version"]);
+    const authenticated = this.probeAuthentication(kind, resolved);
+    const detected = { available: true, authenticated, path: resolved, version };
+    this.detectionCache.set(cacheKey, detected);
+    return detected;
+  }
+
+  private probeAuthentication(kind: "codex" | "claude_code", executable: string): boolean | null {
+    const args = kind === "codex" ? ["login", "status"] : ["auth", "status", "--json"];
+    const invocation = commandInvocation(executable, args);
+    const result = spawnSync(invocation.executable, invocation.args, {
+      encoding: "utf8",
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      timeout: 8000
+    });
+    if (result.error || result.status === null) return null;
+    if (kind === "codex") {
+      if (result.status === 0) return true;
+      return /not logged in|please log in|login required/i.test(`${result.stdout ?? ""}${result.stderr ?? ""}`)
+        ? false
+        : null;
+    }
+    try {
+      const status = JSON.parse(`${result.stdout ?? ""}`) as { loggedIn?: unknown };
+      return typeof status.loggedIn === "boolean" ? status.loggedIn : null;
+    } catch {
+      return null;
+    }
+  }
+
+  save(input: {
+    provider?: AIProviderKind;
+    openai?: { apiKey?: string; baseUrl?: string; model?: string; clearApiKey?: boolean };
+    codex?: { command?: string; model?: string };
+    claudeCode?: { command?: string; model?: string };
+  }): AISettingsPublic {
+    const current = this.stored();
+    const provider = input.provider ?? current.provider ?? this.get().provider;
+    if (!PROVIDERS.includes(provider)) throw new Error("不支持的 AI 提供方。");
+    const baseUrl = (input.openai?.baseUrl ?? current.openai?.baseUrl ?? this.get().openai.baseUrl).trim();
+    if (!/^https?:\/\//i.test(baseUrl)) throw new Error("OpenAI 兼容接口地址必须以 http:// 或 https:// 开头。");
+    let apiKey = current.openai?.apiKey ?? "";
+    if (input.openai?.clearApiKey) apiKey = "";
+    else if (input.openai?.apiKey?.trim()) apiKey = input.openai.apiKey.trim();
+    const next: AISettings = {
+      provider,
+      openai: {
+        apiKey,
+        baseUrl,
+        model: (input.openai?.model ?? current.openai?.model ?? this.get().openai.model).trim() || "gpt-4.1-mini"
+      },
+      codex: {
+        command: (input.codex?.command ?? current.codex?.command ?? this.get().codex.command).trim() || "codex",
+        model: (input.codex?.model ?? current.codex?.model ?? "").trim()
+      },
+      claudeCode: {
+        command:
+          (input.claudeCode?.command ?? current.claudeCode?.command ?? this.get().claudeCode.command).trim() || "claude",
+        model: (input.claudeCode?.model ?? current.claudeCode?.model ?? "").trim()
+      }
+    };
+    this.database.db
+      .prepare(
+        `INSERT INTO meta(key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(SETTINGS_KEY, JSON.stringify(next));
+    this.detectionCache.clear();
+    return this.publicSettings();
+  }
+}

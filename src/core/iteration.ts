@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { DirectorProposal } from "../agent/director.js";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { dependencyDigestForState, EvidenceService, stableHash } from "./evidence.js";
@@ -136,6 +137,13 @@ export class IterationService {
     private readonly graph: GraphService,
     private readonly evidence: EvidenceService
   ) {}
+
+  workspaceFor(projectId: string): string {
+    return (
+      this.graph.getProject(projectId).workspacePath ??
+      path.join(process.cwd(), ".foundry", "fallback-workspaces", projectId)
+    );
+  }
 
   saveSketch(projectId: string, prompt: string, proposal: DirectorProposal): SketchRecord {
     const id = `sketch_${randomUUID().slice(0, 10)}`;

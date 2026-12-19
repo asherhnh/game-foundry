@@ -67,6 +67,7 @@ export class FoundryDatabase {
         description TEXT NOT NULL DEFAULT '',
         is_sample INTEGER NOT NULL DEFAULT 0,
         archived_at TEXT,
+        workspace_path TEXT,
         stage TEXT NOT NULL,
         revision INTEGER NOT NULL,
         created_at TEXT NOT NULL,
@@ -449,6 +450,7 @@ export class FoundryDatabase {
     this.ensureColumn("projects", "description", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "is_sample", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("projects", "archived_at", "TEXT");
+    this.ensureColumn("projects", "workspace_path", "TEXT");
     this.ensureColumn("scenarios", "status", "TEXT NOT NULL DEFAULT 'open'");
     this.ensureColumn("scenarios", "promoted_revision", "INTEGER");
     this.ensureColumn("scenarios", "rolled_back_at", "TEXT");

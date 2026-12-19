@@ -56,7 +56,13 @@ export class MicroLabService {
       mechanic.data.variant ?? (simulation.parameters.releaseEnabled ? "active_release" : "passive_decay")
     );
     const safeId = scenario.id.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const prototypeDir = path.join(this.rootDir, ".foundry", "microlabs", safeId, `r${scenario.previewRevision}`);
+    const prototypeDir = path.join(
+      this.iterations.workspaceFor(scenario.projectId),
+      "labs",
+      "heat-loop",
+      safeId,
+      `r${scenario.previewRevision}`
+    );
     mkdirSync(prototypeDir, { recursive: true });
     const dummyHp = Math.max(
       1000,

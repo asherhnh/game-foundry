@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { DesignPatchSchema } from "../core/schema.js";
 import { applyOperations, GraphState } from "../core/graph.js";
 import { stableHash } from "../core/evidence.js";
@@ -7,6 +11,8 @@ import {
   validateMechanismProposal
 } from "./mechanism-adapters.js";
 import { createDefaultGameMechanismCatalog } from "../core/mechanism-plugins.js";
+import { AISettingsService } from "./ai-settings.js";
+import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
 
 export type DirectorProposal = {
   mode: "demo" | "model";
@@ -141,6 +147,46 @@ function shortId(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 8);
 }
 
+function directorSystemPrompt(mechanisms: MechanismRegistry): string {
+  const contracts = JSON.stringify(mechanisms.describeContracts());
+  return `You are Game Foundry Director. Return strict JSON only: {"reply":string,"strongestCounterargument":string,"strongerAlternative":string|null,"patch":DesignPatch}. DesignPatch schema: {id,baseRevision,title,rationale,confidence(0..1),assumptions:string[],operations:[{kind:"add_node",node:{id,type,title,subtitle,data}}|{kind:"update_node",id,title?,subtitle?,data?}|{kind:"add_edge",edge:{id,from,to,type}}]}. Node types: charter,promise,pillar,loop,mechanic,system,constraint,assumption,experiment,evidence,decision,artifact. Edge types: supports,depends_on,produces,consumes,validates,blocks,replaces,derived_from. Use baseRevision from current project. Do not create cycles. Registered mechanism contracts: ${contracts}. When updating an existing mechanic, keep its simulation.kind unchanged and provide parameters that satisfy that contract. When the user message contains human playtest feedback, propose a materially different testable mechanism; never reapply parameters that just failed. Iteration memory is authoritative evidence from prior rounds: do not re-propose a candidate rejected or rolled back in the same context; if you revisit a tested direction, explain what new evidence or changed constraint makes it different.`;
+}
+
+function parseModelProposal(
+  content: string,
+  mechanisms: MechanismRegistry,
+  state: GraphState,
+  memory?: DirectorMemory
+): DirectorProposal {
+  let cleaned = content.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned);
+  if (fenced) cleaned = fenced[1];
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("AI provider returned no JSON proposal.");
+  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Omit<DirectorProposal, "mode" | "patch"> & {
+    patch: unknown;
+  };
+  const proposal: DirectorProposal = {
+    mode: "model",
+    reply: parsed.reply,
+    strongestCounterargument: parsed.strongestCounterargument,
+    strongerAlternative: parsed.strongerAlternative ?? null,
+    patch: DesignPatchSchema.parse(parsed.patch)
+  };
+  for (const { mechanic } of mechanisms.active(state)) {
+    const touchesMechanic = proposal.patch.operations.some(
+      (operation) => operation.kind === "update_node" && operation.id === mechanic.id
+    );
+    if (touchesMechanic) validateMechanismProposal(mechanisms, mechanic, proposal);
+  }
+  return withMemory(proposal, state, memory, mechanisms);
+}
+
+function modelUserPrompt(message: string, state: GraphState, memory?: DirectorMemory): string {
+  return `Current graph:${JSON.stringify(state)}\n\nIteration memory:${JSON.stringify(memory ?? null)}\n\nUser message:${message}`;
+}
+
 export class DemoDirectorGateway implements DirectorGateway {
   constructor(
     private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms()
@@ -203,28 +249,32 @@ export class DemoDirectorGateway implements DirectorGateway {
 
 export class OpenAICompatibleDirectorGateway implements DirectorGateway {
   constructor(
-    private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms()
+    private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms(),
+    private readonly config?: {
+      apiKey?: string;
+      baseUrl?: string;
+      model?: string;
+    }
   ) {}
 
   async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
-    const apiKey = process.env.OPENAI_API_KEY;
-    const baseUrl = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
-    const model = process.env.OPENAI_MODEL ?? "gpt-4.1-mini";
+    const apiKey = this.config?.apiKey || process.env.OPENAI_API_KEY;
+    const baseUrl = this.config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+    const model = this.config?.model || process.env.OPENAI_MODEL || "gpt-4.1-mini";
     if (!apiKey) throw new Error("OPENAI_API_KEY not configured.");
-    const contracts = JSON.stringify(this.mechanisms.describeContracts());
-    const system = `You are Game Foundry Director. Return strict JSON only: {"reply":string,"strongestCounterargument":string,"strongerAlternative":string|null,"patch":DesignPatch}. DesignPatch schema: {id,baseRevision,title,rationale,confidence(0..1),assumptions:string[],operations:[{kind:"add_node",node:{id,type,title,subtitle,data}}|{kind:"update_node",id,title?,subtitle?,data?}|{kind:"add_edge",edge:{id,from,to,type}}]}. Node types: charter,promise,pillar,loop,mechanic,system,constraint,assumption,experiment,evidence,decision,artifact. Edge types: supports,depends_on,produces,consumes,validates,blocks,replaces,derived_from. Use baseRevision from current project. Do not create cycles. Registered mechanism contracts: ${contracts}. When updating an existing mechanic, keep its simulation.kind unchanged and provide parameters that satisfy that contract. When the user message contains human playtest feedback, propose a materially different testable mechanism; never reapply parameters that just failed. Iteration memory is authoritative evidence from prior rounds: do not re-propose a candidate rejected or rolled back in the same context; if you revisit a tested direction, explain what new evidence or changed constraint makes it different.`;
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(Number(process.env.FOUNDRY_AI_TIMEOUT_MS ?? 300_000)),
       body: JSON.stringify({
         model,
         temperature: 0.3,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: system },
+          { role: "system", content: directorSystemPrompt(this.mechanisms) },
           {
             role: "user",
-            content: `Current graph:${JSON.stringify(state)}\n\nIteration memory:${JSON.stringify(memory ?? null)}\n\nUser message:${message}`
+            content: modelUserPrompt(message, state, memory)
           }
         ]
       })
@@ -233,21 +283,123 @@ export class OpenAICompatibleDirectorGateway implements DirectorGateway {
     const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const content = payload.choices?.[0]?.message?.content;
     if (!content) throw new Error("Model gateway returned no content.");
-    const parsed = JSON.parse(content) as Omit<DirectorProposal, "mode" | "patch"> & { patch: unknown };
-    const proposal: DirectorProposal = {
-      mode: "model",
-      reply: parsed.reply,
-      strongestCounterargument: parsed.strongestCounterargument,
-      strongerAlternative: parsed.strongerAlternative ?? null,
-      patch: DesignPatchSchema.parse(parsed.patch)
-    };
-    for (const { mechanic } of this.mechanisms.active(state)) {
-      const touchesMechanic = proposal.patch.operations.some(
-        (operation) => operation.kind === "update_node" && operation.id === mechanic.id
-      );
-      if (touchesMechanic) validateMechanismProposal(this.mechanisms, mechanic, proposal);
+    return parseModelProposal(content, this.mechanisms, state, memory);
+  }
+}
+
+export class LocalCliDirectorGateway implements DirectorGateway {
+  constructor(
+    private readonly kind: "codex" | "claude_code",
+    private readonly command: string,
+    private readonly model: string,
+    private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms()
+  ) {}
+
+  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+    const prompt =
+      `${directorSystemPrompt(this.mechanisms)}\n\n` +
+      modelUserPrompt(message, state, memory) +
+      "\n\nReturn only the JSON object; do not edit files or use tools.";
+    const workdir =
+      state.project.workspacePath && existsSync(state.project.workspacePath)
+        ? state.project.workspacePath
+        : process.cwd();
+    const timeout = Number(process.env.FOUNDRY_AI_TIMEOUT_MS ?? 300_000);
+    const resolvedCommand = resolveExecutableCommand(this.command);
+    if (!resolvedCommand) throw new Error(`未找到本地 AI CLI：${this.command}`);
+    if (this.model && !/^[A-Za-z0-9._:/@+\-\[\]]+$/.test(this.model)) {
+      throw new Error("模型名称包含不支持的字符。");
     }
-    return withMemory(proposal, state, memory, this.mechanisms);
+    if (this.kind === "codex") {
+      const tempDir = mkdtempSync(path.join(os.tmpdir(), "foundry-codex-"));
+      const outputFile = path.join(tempDir, "last-message.txt");
+      const args = [
+        "exec",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "--color",
+        "never",
+        "--output-last-message",
+        outputFile
+      ];
+      if (this.model) args.push("--model", this.model);
+      args.push("-");
+      try {
+        const invocation = commandInvocation(resolvedCommand, args);
+        const result = spawnSync(invocation.executable, invocation.args, {
+          cwd: workdir,
+          input: prompt,
+          encoding: "utf8",
+          windowsHide: true,
+          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+          timeout,
+          maxBuffer: 10 * 1024 * 1024
+        });
+        if (result.error) throw new Error(`Codex CLI 无法运行：${result.error.message}`);
+        if (result.status !== 0) {
+          throw new Error(`Codex CLI 失败（${result.status}）：${`${result.stderr ?? ""}${result.stdout ?? ""}`.slice(-1200)}`);
+        }
+        const content = existsSync(outputFile)
+          ? readFileSync(outputFile, "utf8")
+          : `${result.stdout ?? ""}`;
+        if (!content.trim()) throw new Error("Codex CLI 没有返回方案内容。");
+        return parseModelProposal(content, this.mechanisms, state, memory);
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
+
+    const args = ["-p", "--restricted", "--tools", "", "--output-format", "text"];
+    if (this.model) args.push("--model", this.model);
+    const invocation = commandInvocation(resolvedCommand, args);
+    const result = spawnSync(invocation.executable, invocation.args, {
+      cwd: workdir,
+      input: prompt,
+      encoding: "utf8",
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      timeout,
+      maxBuffer: 10 * 1024 * 1024
+    });
+    if (result.error) throw new Error(`Claude Code CLI 无法运行：${result.error.message}`);
+    if (result.status !== 0) {
+      throw new Error(`Claude Code CLI 失败（${result.status}）：${`${result.stderr ?? ""}${result.stdout ?? ""}`.slice(-1200)}`);
+    }
+    const content = `${result.stdout ?? ""}`.trim();
+    if (!content) throw new Error("Claude Code CLI 没有返回方案内容。");
+    return parseModelProposal(content, this.mechanisms, state, memory);
+  }
+}
+
+export class ConfigurableDirectorGateway implements DirectorGateway {
+  constructor(
+    private readonly mechanisms: MechanismRegistry,
+    private readonly settings: AISettingsService
+  ) {}
+
+  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+    const config = this.settings.get();
+    if (config.provider === "demo") {
+      return new DemoDirectorGateway(this.mechanisms).propose(message, state, memory);
+    }
+    if (config.provider === "openai") {
+      return new OpenAICompatibleDirectorGateway(this.mechanisms, config.openai).propose(message, state, memory);
+    }
+    if (config.provider === "codex") {
+      return new LocalCliDirectorGateway(
+        "codex",
+        config.codex.command,
+        config.codex.model,
+        this.mechanisms
+      ).propose(message, state, memory);
+    }
+    return new LocalCliDirectorGateway(
+      "claude_code",
+      config.claudeCode.command,
+      config.claudeCode.model,
+      this.mechanisms
+    ).propose(message, state, memory);
   }
 }
 

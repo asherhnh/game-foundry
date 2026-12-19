@@ -2,7 +2,8 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { GodotAdapter } from "../adapters/godot.js";
 import { ItchAdapter } from "../adapters/itch.js";
-import { createDirectorGateway, DirectorGateway } from "../agent/director.js";
+import { ConfigurableDirectorGateway, DirectorGateway } from "../agent/director.js";
+import { AISettingsService } from "../agent/ai-settings.js";
 import { JobQueue } from "../jobs/queue.js";
 import { Outbox } from "../jobs/outbox.js";
 import { CommandBroker } from "../security/broker.js";
@@ -48,6 +49,7 @@ export type FoundryRuntime = {
   godot: GodotAdapter;
   itch: ItchAdapter;
   director: DirectorGateway;
+  aiSettings: AISettingsService;
   demoProjectId: string;
   holdoutProjectId: string;
   pulseProjectId: string;
@@ -57,12 +59,13 @@ export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean
   const dataDir = path.join(rootDir, ".foundry");
   mkdirSync(dataDir, { recursive: true });
   const database = new FoundryDatabase(options.dbPath ?? path.join(dataDir, "foundry.db"));
-  const graph = new GraphService(database);
+  const graph = new GraphService(database, rootDir);
   const evidence = new EvidenceService(database, graph);
   const iterations = new IterationService(database, graph, evidence);
   const catalog = createDefaultGameMechanismCatalog();
   const mechanisms = catalog.mechanisms();
-  const director = createDirectorGateway(mechanisms);
+  const aiSettings = new AISettingsService(database);
+  const director = new ConfigurableDirectorGateway(mechanisms, aiSettings);
   const mechanismSearch = new MechanismSearchService(mechanisms, database);
   const experiments = new ExperimentService(database, graph, evidence, iterations, director);
   const godot = new GodotAdapter();
@@ -124,6 +127,7 @@ export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean
     godot,
     itch: new ItchAdapter(),
     director,
+    aiSettings,
     demoProjectId: DEMO_PROJECT_ID,
     holdoutProjectId: HOLDOUT_PROJECT_ID,
     pulseProjectId: PULSE_PROJECT_ID

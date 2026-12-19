@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .foundry/
+workspaces/
 *.db
 *.db-shm
 *.db-wal
