@@ -13,7 +13,7 @@
 
 Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部品类证据、人的立项决定和后续制作变成同一条可审计链：
 
-**R0 行业与品类调研 → G0 人工立项 → G1 可丢弃原型 → G2 垂直切片 → G3 正式生产的准入判断。**
+**R0 行业与品类调研 → G0 人工立项 → G1 可丢弃原型 → G2 垂直切片 → G3 受控正式生产与 Alpha 冻结 → G4 准入。**
 
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
@@ -76,6 +76,18 @@ outputs\启动 Game Foundry.exe
 - 产能预测只能使用已进入游戏并通过验收的实际单位成本，或乐观/正常/悲观三档；单位公式至少 20% 缓冲、剩余至少 3 个同类单位；正常档超期时 G2 保持阻塞，先砍范围再重算。
 - G2 门同时检查合同、技术、真人行为、回响、展示钩子、人工品质确认与产能；全部通过后由人放行进入 G3。
 
+### G3 正式生产、独立验证与 Alpha 冻结
+
+- G2 通过进入 G3 后，Production Room 启动 Alpha 周期，建立 Beta 风险测试与占位替换台账。
+- **WorkOrder** 必须包含目标、允许写入范围、可观察验收和自治策略；当前 worker 写入范围固定为 `game/`，凭据与目录外路径被拒绝。
+- Worker 通过配置的 AI 入口生成结构化文件包，只能写本工作单 staging；每个文件写入都经 `fs.write` Capability Grant 且绑定内容摘要。
+- Integrator 在上一构建副本上叠加交付，候选目录通过 `git.write` Grant 形成；不直接修改已合入构建。
+- 独立 Verifier 重新计算完整文件 manifest/tree SHA-256，并用受限、无 Shell 的 Command Broker 运行 Godot 4 无头启动；脚本解析错误、非零退出、超时或越界文件都会拒绝构建。
+- 只有 Verifier 通过的候选才原子改名进入不可变 `production/builds/<buildId>/`，成为 Alpha 当前主构建，并生成新的技术证据。
+- 失败或恶意路径只留在 rejected／失败记录，不增加构建编号，不改变 Alpha 当前构建。
+- Alpha 冻结要求至少一个通过验证的整合构建、没有 queued/running 工作单、Beta 风险测试非空、占位均有替换方案与日期；冻结后项目阶段进入 G4，不再接收新工作单。
+- 当前 Worker 是结构化文件包模式，可使用本地确定性样例、OpenAI 兼容 API、Codex CLI 或 Claude Code；本地 CLI 子进程环境已按白名单清理，不继承 API Key。Windows 低权限 OS 沙箱仍是后续安全加固项。
+
 也可以手动运行：
 
 ```powershell
@@ -110,6 +122,7 @@ pnpm run dev:server
 11. **明确提升**：CAS 校验、实验判定、技术／玩家证据、场景状态、快照与审计原子提交。
 12. **证据与回退**：G1 检查真实覆盖；方向错误时回退生成新修订，旧证据按依赖失效，历史不删除。
 13. **G2 Slice Room**：冻结切片合同，补齐技术、真人行为、回响、展示钩子、人工品质确认与产能，再放行到 G3。
+14. **G3 Production Room**：工作单 → 受限 Worker 隔离文件包 → Integrator 候选构建 → 独立 Verifier 清单与 Godot 无头复验 → 不可变构建 → Alpha 冻结。
 
 ### 已实现的核心能力
 
@@ -118,6 +131,7 @@ pnpm run dev:server
 - R0 研究快照、可核对事实、AI 推断、人工调研决定与 G0 确认形成独立于图编辑的硬门禁。
 - 12 类强类型节点与 8 种关系：宪章、玩家承诺、支柱、核心循环、机制、系统、约束、假设、实验、证据、决定、产物。
 - G2 合同、技术检查、真人行为/回响、展示钩子、品质文件摘要、产能预测和 G2 门共同决定是否进入正式生产。
+- G3 WorkOrder、Capability Grant、Job、AgentRun、独立 Verifier、不可变构建、占位替换与 Beta 风险测试共同冻结 Alpha。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
 - Design Health 不使用伪精确总分，只报告 `covered / thin / missing`、具体缺口和修复动作。
@@ -184,7 +198,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 56 项自动测试
+pnpm test                 # 当前 57 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -195,17 +209,18 @@ pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
 pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质、产能与进入 G3
+pnpm run smoke:production-ui     # G3 WorkOrder、隔离 Worker、Godot 验证、不可变构建与 Alpha 冻结
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片与进入 G3 的准入判断；G3–G6 的正式生产、Beta/RC、发布和线上运营仍待实现。
+- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片 → G3 受控正式生产与 Alpha 冻结；G4 Beta/RC、G5 发布和 G6 线上运营仍待实现。
 - 已检测到本地 Godot 4.7.2，版本匹配。
 - 缺少匹配的 Windows 导出模板，Windows 导出保持阻塞。
 - 缺少 Butler、itch 项目和凭据，公开发布保持阻塞。
@@ -301,6 +316,18 @@ pnpm run dev:server
 - Capacity uses only accepted actual unit costs or optimistic/normal/pessimistic estimates. The unit formula requires at least 3 remaining similar units and at least 20% buffer; an over-capacity normal estimate blocks G2 until scope is cut.
 - The G2 gate checks contract, platform/performance, post-freeze human behavior, echo, display hook, human quality approval and capacity together before a human can advance to G3.
 
+### G3 formal production, independent verification and Alpha freeze
+
+- After G2 advances to G3, Production Room starts the Alpha cycle and creates the Beta risk-test and placeholder replacement lists.
+- A **WorkOrder** carries an objective, observable acceptance and autonomy policy. Worker writes are restricted to `game/`; credentials and parent-directory escapes are rejected.
+- The configured AI provider returns a structured file bundle that can only be written into the work order staging directory. Every `fs.write` is authorized through a Capability Grant bound to the content digest.
+- Integrator overlays the staged files onto a copy of the previous build through a scoped `git.write` Grant; the existing integrated build is never modified in place.
+- An independent Verifier recomputes the complete manifest/tree SHA-256 and runs Godot 4 headless through the shell-free Command Broker. Script errors, non-zero exit, timeout or out-of-scope files reject the candidate.
+- Only a passing candidate is atomically renamed into immutable `production/builds/<buildId>/`, becomes the Alpha main build and emits fresh technical evidence.
+- Rejected or malicious candidates never increment the integrated build count or replace the Alpha main build.
+- Alpha freeze requires at least one verified integrated build, no queued/running work orders, non-empty Beta risk tests and every placeholder carrying a replacement plan and due date. Freezing advances the project to G4 and closes new work orders.
+- The Worker uses a structured file-bundle mode with local deterministic output, OpenAI-compatible API, Codex CLI or Claude Code. Local CLI subprocesses inherit only an allowlisted environment, never API keys. Low-privilege Windows OS sandboxing remains a future hardening item.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -331,7 +358,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`R0 cited research → human research decision → G0 human charter confirmation → Director proposal → isolated scenario/search → paired blind tournament → pure player entry → real Godot trace → Evidence/G1 → G2 frozen slice → platform checks + post-freeze behavior/echo + hook + quality approval + capacity fit → G3`
+`R0 cited research → G0 human charter → G1 real Godot iteration → G2 frozen slice and evidence → G3 WorkOrder → scoped Worker → Integrator candidate → independent Verifier Godot run → immutable build → Alpha freeze → G4`
 
 ### Key guarantees
 
@@ -357,17 +384,18 @@ pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
 pnpm run smoke:slice-ui
+pnpm run smoke:production-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 56 passing tests. Six isolated browser smokes cover project lifecycle, environment settings/workspace configuration, R0/G0 research-to-charter confirmation, G2 slice readiness to G3, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 57 passing tests. Seven isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness is integrated. G3–G6 production, Beta/RC, release and live operations remain to be built.
+- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness → G3 controlled production and Alpha freeze is integrated. G4 Beta/RC, G5 release and G6 live operations remain to be built.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.

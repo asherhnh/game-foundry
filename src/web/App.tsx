@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LabScreenshot } from "./LabScreenshot";
 import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
+import { ProductionRoom, type ProductionState } from "./ProductionRoom";
 import {
   Activity,
   Archive,
@@ -536,6 +537,7 @@ type StatePayload = {
   aiSettings: AISettingsPublic;
   research: ResearchState;
   slice: SliceState;
+  production: ProductionState;
 };
 type Proposal = {
   mode: string;
@@ -575,6 +577,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
   { id: "slice", label: "Slice Room", note: "G2 垂直切片", icon: Layers3 },
+  { id: "production", label: "Production Room", note: "G3 正式生产", icon: Hammer },
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
@@ -632,7 +635,8 @@ function providerLabel(provider: AISettingsPublic["provider"]): string {
 
 function defaultViewForProject(project: ProjectSummary): View {
   if (project.stage === "R0" || project.stage === "STOPPED") return "research";
-  if (project.stage === "G2" || project.stage === "G3") return "slice";
+  if (project.stage === "G2") return "slice";
+  if (project.stage === "G3" || project.stage === "G4") return "production";
   return "studio";
 }
 
@@ -2199,7 +2203,7 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
+            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G4" ? "G3 passed" : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
             <button className="icon-button" onClick={() => void refresh()} aria-label="刷新"><RotateCcw size={17} /></button>
           </div>
         </header>
@@ -3325,14 +3329,19 @@ export function App() {
           />
         )}
 
-        {view === "production" && (
-          <div className="wide-view">
-            <section className="panel production-panel">
-              <div className="section-title"><div><Hammer size={20} /><span><h2>Production Room</h2><p>下钻视图：日常只需要知道 AI 正在做什么，不需要亲自管理每个任务。</p></span></div><button className="secondary-action" onClick={async () => { setBusy(true); try { await api("/api/jobs/enqueue-example", { method: "POST", body: JSON.stringify({ idempotencyKey: `probe-${Date.now()}` }) }); await refresh(); } finally { setBusy(false); } }} disabled={busy}><Play size={15} />创建测试 Job</button></div>
-              <div className="status-strip"><div><Radio size={16} /><span>固定安全策略</span><strong>Director · 1 Worker · 1 Integrator · 1 Verifier</strong></div><div><TerminalSquare size={16} /><span>主分支写入</span><strong>仅 Integrator</strong></div><div><ShieldCheck size={16} /><span>发布凭据</span><strong>Worker 不可见</strong></div></div>
-              <table className="data-table"><thead><tr><th>Job</th><th>Type</th><th>State</th><th>Attempts</th><th>Created</th></tr></thead><tbody>{(state?.jobs ?? []).length === 0 ? <tr><td colSpan={5} className="empty-cell">队列为空。当前没有真实生产任务；先完成 M0 技术 Spike 和 Godot 适配器验证。</td></tr> : state?.jobs.map((job) => <tr key={job.id}><td><code>{job.id}</code></td><td>{job.type}</td><td><span className={`state-chip state-${job.state}`}>{job.state}</span></td><td>{job.attempts}/{job.maxAttempts}</td><td>{displayDate(job.createdAt)}</td></tr>)}</tbody></table>
-            </section>
-          </div>
+        {view === "production" && state && (
+          <ProductionRoom
+            projectId={state.project.id}
+            projectStage={state.project.stage}
+            isSample={state.project.isSample}
+            production={state.production}
+            gates={state.gates}
+            api={api}
+            refresh={refresh}
+            setBusy={setBusy}
+            setError={setError}
+            goTo={(target) => setView(target)}
+          />
         )}
 
         {view === "evidence" && (

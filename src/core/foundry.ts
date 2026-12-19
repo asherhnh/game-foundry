@@ -4,6 +4,7 @@ import { GodotAdapter } from "../adapters/godot.js";
 import { ItchAdapter } from "../adapters/itch.js";
 import { ConfigurableDirectorGateway, DirectorGateway } from "../agent/director.js";
 import { AISettingsService } from "../agent/ai-settings.js";
+import { ConfigurableProductionWorkerGateway, ProductionWorkerGateway } from "../agent/production-worker.js";
 import { JobQueue } from "../jobs/queue.js";
 import { Outbox } from "../jobs/outbox.js";
 import { CommandBroker } from "../security/broker.js";
@@ -27,6 +28,7 @@ import { PulseLabService } from "./pulse-lab-service.js";
 import { PULSE_PROJECT_ID, seedPulse } from "./pulse-demo.js";
 import { ResearchConnector, ResearchService } from "./research.js";
 import { SliceService } from "./slice.js";
+import { ProductionService } from "./production.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -36,6 +38,7 @@ export type FoundryRuntime = {
   research: ResearchService;
   evidence: EvidenceService;
   slices: SliceService;
+  production: ProductionService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -66,6 +69,7 @@ export function createFoundry(
     dbPath?: string;
     researchConnector?: ResearchConnector;
     researchClock?: () => Date;
+    productionWorker?: ProductionWorkerGateway;
   } = {}
 ): FoundryRuntime {
   const dataDir = path.join(rootDir, ".foundry");
@@ -74,9 +78,11 @@ export function createFoundry(
   const graph = new GraphService(database, rootDir);
   const research = new ResearchService(database, graph, options.researchConnector, options.researchClock);
   let slices!: SliceService;
+  let production!: ProductionService;
   const evidence = new EvidenceService(database, graph, (projectId) => ({
     ...research.gateContext(projectId),
-    slice: slices?.gateContext(projectId)
+    slice: slices?.gateContext(projectId),
+    production: production?.gateContext(projectId)
   }));
   slices = new SliceService(database, graph, evidence);
   const iterations = new IterationService(database, graph, evidence);
@@ -117,6 +123,16 @@ export function createFoundry(
   const grants = new GrantService(database);
   const broker = new CommandBroker(path.join(dataDir, "workspaces"));
   mkdirSync(path.join(dataDir, "workspaces"), { recursive: true });
+  production = new ProductionService(
+    database,
+    graph,
+    evidence,
+    jobs,
+    grants,
+    godot,
+    aiSettings,
+    options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings)
+  );
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -130,6 +146,7 @@ export function createFoundry(
     research,
     evidence,
     slices,
+    production,
     iterations,
     iterationMemory,
     experiments,

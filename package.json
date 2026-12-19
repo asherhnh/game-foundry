@@ -21,6 +21,7 @@
     "smoke:settings-ui": "tsx scripts/settings-ui-smoke.ts",
     "smoke:research-ui": "tsx scripts/research-ui-smoke.ts",
     "smoke:slice-ui": "tsx scripts/slice-ui-smoke.ts",
+    "smoke:production-ui": "tsx scripts/production-ui-smoke.ts",
     "build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-launcher.ps1",
     "launch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows-launcher.ps1",
     "start": "node dist/cli.js serve"

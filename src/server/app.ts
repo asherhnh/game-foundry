@@ -433,7 +433,8 @@ async function handleApi(
       doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() },
       aiSettings: runtime.aiSettings.publicSettings(),
       research: runtime.research.stateFor(projectId),
-      slice: runtime.slices.stateFor(projectId)
+      slice: runtime.slices.stateFor(projectId),
+      production: runtime.production.stateFor(projectId)
     });
     return;
   }
@@ -570,6 +571,40 @@ async function handleApi(
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, {
       slice: runtime.slices.advanceToG3(targetProject),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/production/start-alpha" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      production: runtime.production.startAlpha(targetProject),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/production/work-orders" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; goal?: string; title?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const production = await runtime.production.runWorkOrder(targetProject, {
+      goal: body.goal ?? "",
+      title: body.title
+    });
+    sendJson(response, 200, {
+      production,
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/production/freeze-alpha" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; note?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      production: runtime.production.freezeAlpha(targetProject, body.note ?? ""),
       gates: runtime.evidence.gates(targetProject)
     });
     return;

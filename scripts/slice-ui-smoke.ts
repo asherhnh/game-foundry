@@ -255,6 +255,8 @@ try {
 
   await page.setViewportSize({ width: 1100, height: 820 });
   await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Production Room" }).waitFor();
+  await page.locator(".nav-item").filter({ hasText: "Slice Room" }).click();
   await page.getByRole("heading", { name: "Slice Room" }).waitFor();
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Slice Room text is too small: ${laptop.minimumFont}px`);

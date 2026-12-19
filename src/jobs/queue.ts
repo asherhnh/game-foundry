@@ -111,16 +111,16 @@ export class JobQueue {
     return rows.map(mapJob);
   }
 
-  claim(owner: string, leaseMs = 30_000, now = new Date()): JobRecord | null {
+  claim(owner: string, leaseMs = 30_000, now = new Date(), jobId?: string): JobRecord | null {
     return this.database.transaction(() => {
       const timestamp = now.toISOString();
       const row = this.database.db
         .prepare(
           `SELECT * FROM jobs
-           WHERE state = 'queued' AND attempts < max_attempts
+           WHERE state = 'queued' AND attempts < max_attempts AND (? IS NULL OR id = ?)
            ORDER BY created_at ASC LIMIT 1`
         )
-        .get() as JobRow | undefined;
+        .get(jobId ?? null, jobId ?? null) as JobRow | undefined;
       if (!row) return null;
       const expires = new Date(now.getTime() + leaseMs).toISOString();
       this.database.db

@@ -22,6 +22,7 @@ export type GateEvaluationContext = {
   g0ApprovalFresh?: boolean;
   researchBriefId?: string | null;
   slice?: SliceGateContext;
+  production?: ProductionGateContext;
 };
 
 export type SliceGateContext = {
@@ -42,6 +43,16 @@ export type SliceGateContext = {
   capacityReady: boolean;
   capacityOver: boolean;
   capacityReason: string;
+};
+
+export type ProductionGateContext = {
+  tracked: boolean;
+  started: boolean;
+  buildCount: number;
+  openWorkOrders: number;
+  alphaFrozen: boolean;
+  betaRiskTests: number;
+  freezeBlockers: string[];
 };
 
 function finding(
@@ -706,6 +717,70 @@ export function evaluateGates(
             "填写实际验收单位成本或乐观／正常／悲观三档估算；正常档超期时减少剩余单位后重算。"
           )
         );
+      }
+    }
+    if (gate === "G3" && gateContext?.production?.tracked) {
+      const production = gateContext.production;
+      if (!production.started) {
+        blockers.push(
+          finding(
+            "GF-G3-ALPHA-START",
+            "hard",
+            "尚未启动 G3 Alpha 生产",
+            "G2 通过进入 G3 后，需要建立 Alpha 周期、Beta 风险测试与首个整合构建。",
+            [],
+            "在 Production Room 点击启动 Alpha 生产。"
+          )
+        );
+      } else {
+        if (production.buildCount < 1) {
+          blockers.push(
+            finding(
+              "GF-G3-BUILD",
+              "hard",
+              "没有通过独立验证并合入的构建",
+              "Worker 草稿、未验证候选或失败产物都不算正式生产构建。",
+              [],
+              "完成一个 WorkOrder：隔离 Worker → Integrator 合入 → 独立 Verifier 通过。"
+            )
+          );
+        }
+        if (production.openWorkOrders > 0) {
+          blockers.push(
+            finding(
+              "GF-G3-OPEN-WORK",
+              "hard",
+              "仍有未完成工作单",
+              `当前还有 ${production.openWorkOrders} 个 queued／running 工作单；Alpha 冻结前必须收敛。`,
+              [],
+              "完成或显式取消／拒绝未完成工作单。"
+            )
+          );
+        }
+        if (production.betaRiskTests < 1) {
+          blockers.push(
+            finding(
+              "GF-G3-BETA-RISKS",
+              "hard",
+              "尚未建立 Beta 风险测试清单",
+              "Alpha 冻结前必须列出进入 Beta 后要验证的主要风险。",
+              [],
+              "在 Production Room 初始化或更新 Beta 风险测试。"
+            )
+          );
+        }
+        if (!production.alphaFrozen) {
+          blockers.push(
+            finding(
+              "GF-G3-FREEZE",
+              "hard",
+              "Alpha 尚未冻结",
+              production.freezeBlockers.join(" ") || "当前构建链尚未满足 Alpha 冻结条件。",
+              [],
+              "处理冻结阻塞后在 Production Room 点击“冻结 Alpha 并进入 G4”。"
+            )
+          );
+        }
       }
     }
     if (gate === "G1") {
