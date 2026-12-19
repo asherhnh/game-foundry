@@ -121,7 +121,7 @@ export class EvidenceService {
 
   list(projectId: string): EvidenceReport[] {
     const rows = this.database.db
-      .prepare("SELECT * FROM evidence WHERE project_id = ? ORDER BY created_at DESC")
+      .prepare("SELECT * FROM evidence WHERE project_id = ? ORDER BY created_at DESC, rowid DESC")
       .all(projectId) as EvidenceRow[];
     return rows.map(mapEvidence);
   }
@@ -135,6 +135,10 @@ export class EvidenceService {
         item.dependencyDigest === this.dependencyDigest(projectId, item.subjectIds, item.dependencyIds),
       subjectIds: item.subjectIds
     }));
+  }
+
+  evaluationContext(projectId: string): GateEvaluationContext | undefined {
+    return this.gateContext?.(projectId);
   }
 
   promoteScenarioEvidence(

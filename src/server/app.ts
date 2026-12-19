@@ -432,7 +432,8 @@ async function handleApi(
       simulation,
       doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() },
       aiSettings: runtime.aiSettings.publicSettings(),
-      research: runtime.research.stateFor(projectId)
+      research: runtime.research.stateFor(projectId),
+      slice: runtime.slices.stateFor(projectId)
     });
     return;
   }
@@ -452,6 +453,125 @@ async function handleApi(
     const body = await readJson<{ trialId?: string; projectId?: string }>(request);
     if (!body.trialId || !body.projectId) throw new Error("trialId and projectId are required.");
     sendJson(response, 200, runtime.tournaments.playerLaunch(body.trialId, body.projectId));
+    return;
+  }
+
+  if (url.pathname === "/api/slices/start" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.startG2(targetProject),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/contract" && request.method === "PUT") {
+    const body = await readJson<{ projectId?: string; contract?: unknown }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.updateContract(targetProject, body.contract),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/freeze" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.freezeContract(targetProject),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/technical" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      checkType?: "platform_input" | "performance" | "save_state";
+      status?: "passed" | "failed";
+      summary?: string;
+      metrics?: Record<string, unknown>;
+    }>(request);
+    if (!body.checkType || !body.status) throw new Error("checkType and status are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.recordTechnicalCheck(targetProject, {
+        checkType: body.checkType,
+        status: body.status,
+        summary: body.summary ?? "",
+        metrics: body.metrics
+      }),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/hook" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      participant?: string;
+      firstContact?: boolean;
+      understand?: boolean;
+      remembersMoment?: boolean;
+      wantsContinue?: boolean;
+      canDescribe?: boolean;
+      quote?: string;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.recordHookObservation(targetProject, {
+        participant: body.participant ?? "",
+        firstContact: Boolean(body.firstContact),
+        understand: Boolean(body.understand),
+        remembersMoment: Boolean(body.remembersMoment),
+        wantsContinue: Boolean(body.wantsContinue),
+        canDescribe: Boolean(body.canDescribe),
+        quote: body.quote ?? ""
+      }),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/capacity" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; capacity?: unknown }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.saveCapacity(targetProject, body.capacity),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/quality/register" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; relativePath?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.registerQualitySample(targetProject, body.relativePath ?? ""),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/quality/approve" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; approved?: boolean; note?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.approveQuality(targetProject, Boolean(body.approved), body.note ?? ""),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/slices/advance" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      slice: runtime.slices.advanceToG3(targetProject),
+      gates: runtime.evidence.gates(targetProject)
+    });
     return;
   }
 

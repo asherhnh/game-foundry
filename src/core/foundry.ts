@@ -26,6 +26,7 @@ import { MicroLabService } from "./micro-lab-service.js";
 import { PulseLabService } from "./pulse-lab-service.js";
 import { PULSE_PROJECT_ID, seedPulse } from "./pulse-demo.js";
 import { ResearchConnector, ResearchService } from "./research.js";
+import { SliceService } from "./slice.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -34,6 +35,7 @@ export type FoundryRuntime = {
   graph: GraphService;
   research: ResearchService;
   evidence: EvidenceService;
+  slices: SliceService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -71,7 +73,12 @@ export function createFoundry(
   const database = new FoundryDatabase(options.dbPath ?? path.join(dataDir, "foundry.db"));
   const graph = new GraphService(database, rootDir);
   const research = new ResearchService(database, graph, options.researchConnector, options.researchClock);
-  const evidence = new EvidenceService(database, graph, (projectId) => research.gateContext(projectId));
+  let slices!: SliceService;
+  const evidence = new EvidenceService(database, graph, (projectId) => ({
+    ...research.gateContext(projectId),
+    slice: slices?.gateContext(projectId)
+  }));
+  slices = new SliceService(database, graph, evidence);
   const iterations = new IterationService(database, graph, evidence);
   const catalog = createDefaultGameMechanismCatalog();
   const mechanisms = catalog.mechanisms();
@@ -122,6 +129,7 @@ export function createFoundry(
     graph,
     research,
     evidence,
+    slices,
     iterations,
     iterationMemory,
     experiments,

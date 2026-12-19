@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LabScreenshot } from "./LabScreenshot";
 import { CandidateVisualDelta } from "./CandidateVisualDelta";
+import { SliceRoom, type SliceState } from "./SliceRoom";
 import {
   Activity,
   Archive,
@@ -42,7 +43,7 @@ import {
   X
 } from "lucide-react";
 
-type View = "research" | "studio" | "iterations" | "experiments" | "production" | "evidence" | "release" | "settings";
+type View = "research" | "studio" | "iterations" | "experiments" | "slice" | "production" | "evidence" | "release" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -534,6 +535,7 @@ type StatePayload = {
   doctor: { godot: Doctor; itch: Doctor };
   aiSettings: AISettingsPublic;
   research: ResearchState;
+  slice: SliceState;
 };
 type Proposal = {
   mode: string;
@@ -572,6 +574,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "studio", label: "Director Studio", note: "共创与校验", icon: Compass },
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
+  { id: "slice", label: "Slice Room", note: "G2 垂直切片", icon: Layers3 },
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
@@ -628,7 +631,9 @@ function providerLabel(provider: AISettingsPublic["provider"]): string {
 }
 
 function defaultViewForProject(project: ProjectSummary): View {
-  return project.stage === "R0" || project.stage === "STOPPED" ? "research" : "studio";
+  if (project.stage === "R0" || project.stage === "STOPPED") return "research";
+  if (project.stage === "G2" || project.stage === "G3") return "slice";
+  return "studio";
 }
 
 function researchStatusText(research: ResearchState): string {
@@ -2194,7 +2199,7 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
+            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
             <button className="icon-button" onClick={() => void refresh()} aria-label="刷新"><RotateCcw size={17} /></button>
           </div>
         </header>
@@ -3303,6 +3308,21 @@ export function App() {
               </div>
             </section>
           </div>
+        )}
+
+        {view === "slice" && state && (
+          <SliceRoom
+            projectId={state.project.id}
+            projectStage={state.project.stage}
+            isSample={state.project.isSample}
+            slice={state.slice}
+            gates={state.gates}
+            api={api}
+            refresh={refresh}
+            setBusy={setBusy}
+            setError={setError}
+            goTo={(target) => setView(target)}
+          />
         )}
 
         {view === "production" && (

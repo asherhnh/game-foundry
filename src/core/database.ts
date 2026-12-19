@@ -207,6 +207,38 @@ export class FoundryDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_gate_approvals_project ON gate_approvals(project_id, gate, created_at DESC);
 
+      CREATE TABLE IF NOT EXISTS vertical_slices (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'draft',
+        graph_revision INTEGER NOT NULL,
+        contract_json TEXT NOT NULL DEFAULT '{}',
+        quality_json TEXT NOT NULL DEFAULT '{}',
+        capacity_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        frozen_at TEXT,
+        frozen_evidence_seq INTEGER NOT NULL DEFAULT 0,
+        approved_at TEXT,
+        approved_by TEXT,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS slice_hook_observations (
+        id TEXT PRIMARY KEY,
+        slice_id TEXT NOT NULL,
+        participant TEXT NOT NULL,
+        first_contact INTEGER NOT NULL DEFAULT 1,
+        understand INTEGER NOT NULL DEFAULT 0,
+        remembers_moment INTEGER NOT NULL DEFAULT 0,
+        wants_continue INTEGER NOT NULL DEFAULT 0,
+        can_describe INTEGER NOT NULL DEFAULT 0,
+        quote TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (slice_id) REFERENCES vertical_slices(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_slice_hook_slice ON slice_hook_observations(slice_id, created_at);
+
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
@@ -519,6 +551,8 @@ export class FoundryDatabase {
     this.ensureColumn("tournament_trials", "is_practice", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tournament_trials", "fatigue", "TEXT");
     this.ensureColumn("tournament_trials", "familiarity", "TEXT");
+    this.ensureColumn("vertical_slices", "frozen_at", "TEXT");
+    this.ensureColumn("vertical_slices", "frozen_evidence_seq", "INTEGER NOT NULL DEFAULT 0");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_observations_source_session ON observations(source_session_id) WHERE source_session_id IS NOT NULL"
     );

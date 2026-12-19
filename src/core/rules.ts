@@ -21,6 +21,27 @@ export type GateEvaluationContext = {
   researchApproved?: boolean;
   g0ApprovalFresh?: boolean;
   researchBriefId?: string | null;
+  slice?: SliceGateContext;
+};
+
+export type SliceGateContext = {
+  tracked: boolean;
+  started: boolean;
+  contractFrozen: boolean;
+  technicalVerified: boolean;
+  technicalMissing: string[];
+  behaviorVerified: boolean;
+  behaviorSummary: string;
+  echoVerified: boolean;
+  echoSummary: string;
+  hookRequired: boolean;
+  hookVerified: boolean;
+  hookSummary: string;
+  qualityApproved: boolean;
+  qualityReason: string;
+  capacityReady: boolean;
+  capacityOver: boolean;
+  capacityReason: string;
 };
 
 function finding(
@@ -585,6 +606,104 @@ export function evaluateGates(
             `${gate} 需要绑定当前修订和环境的 ${kind} 证据。`,
             [],
             "运行相应实验或验证，并把证据绑定到当前对象与依赖。"
+          )
+        );
+      }
+    }
+    if (gate === "G2" && gateContext?.slice?.tracked) {
+      const slice = gateContext.slice;
+      if (!slice.started) {
+        blockers.push(
+          finding(
+            "GF-G2-SLICE",
+            "hard",
+            "尚未启动 G2 垂直切片",
+            "G1 通过后需要在 Slice Room 冻结一个代表性垂直切片合同，不能直接沿用可丢弃原型。",
+            [],
+            "先通过 G1，再进入 Slice Room 启动并冻结切片合同。"
+          )
+        );
+      } else if (!slice.contractFrozen) {
+        blockers.push(
+          finding(
+            "GF-G2-CONTRACT",
+            "hard",
+            "垂直切片合同尚未冻结",
+            "代表内容族、循环暴露、目标平台与输入、最终品质和排除项冻结后才能进入 G2 验收。",
+            [],
+            "在 Slice Room 核对 AI 草案并点击“冻结切片合同”。"
+          )
+        );
+      }
+      if (slice.started && !slice.technicalVerified) {
+        blockers.push(
+          finding(
+            "GF-G2-PLATFORM",
+            "hard",
+            "目标平台与性能检查未通过",
+            `当前缺少有效的切片技术检查：${slice.technicalMissing.join("、") || "平台输入或性能"}。`,
+            [],
+            "对冻结切片重新运行目标输入、分辨率与性能检查并记录真实结果。"
+          )
+        );
+      }
+      if (slice.started && !slice.behaviorVerified) {
+        blockers.push(
+          finding(
+            "GF-G2-BEHAVIOR",
+            "hard",
+            "当前垂直切片没有新的真人行为证据",
+            slice.behaviorSummary || "G1 旧证据不能替代冻结切片的真人验收；需要至少 2 名不同参与者并满足正向行为多数。",
+            [],
+            "在 Experiment Lab 为冻结后的当前切片建立新的 player_behavior 实验并完成真人观察。"
+          )
+        );
+      }
+      if (slice.started && !slice.echoVerified) {
+        blockers.push(
+          finding(
+            "GF-G2-ECHO",
+            "hard",
+            "当前垂直切片没有新的回响证据",
+            slice.echoSummary || "需要冻结后的玩家能具体说出记住的瞬间、如何向朋友描述或主动追问／展示。",
+            [],
+            "为当前切片建立 echo 实验并完成真人回响观察。"
+          )
+        );
+      }
+      if (slice.started && slice.hookRequired && !slice.hookVerified) {
+        blockers.push(
+          finding(
+            "GF-G2-HOOK",
+            "hard",
+            "真实切片展示钩子尚未通过",
+            slice.hookSummary || "商业或公开传播项目需要首次接触目标玩家对真实切片的复述、记忆、继续意愿与转述验证。",
+            [],
+            "用真实可玩切片而非概念图完成至少 3 名首次接触目标玩家验证。"
+          )
+        );
+      }
+      if (slice.started && !slice.qualityApproved) {
+        blockers.push(
+          finding(
+            "GF-G2-QUALITY",
+            "hard",
+            "最终品质样例未获人工确认",
+            slice.qualityReason || "最终品质校准必须由人完成；技术运行和 AI 评分不能代替审美与价值判断。",
+            [],
+            "登记来自真实切片的最终品质样例并由人确认接受、退回或缩范围。"
+          )
+        );
+      }
+      if (slice.started && (!slice.capacityReady || slice.capacityOver)) {
+        blockers.push(
+          finding(
+            "GF-G2-CAPACITY",
+            "hard",
+            slice.capacityOver ? "完整版本预测超出可用产能" : "缺少可信的产能预测",
+            slice.capacityReason || "产能必须来自已验收产出的实际单位成本或三档区间；超产能时先砍范围。",
+            [],
+            "填写实际验收单位成本或乐观／正常／悲观三档估算；正常档超期时减少剩余单位后重算。"
           )
         );
       }

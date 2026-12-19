@@ -13,7 +13,7 @@
 
 Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部品类证据、人的立项决定和后续制作变成同一条可审计链：
 
-**R0 行业与品类调研 → G0 人工立项 → 设计变更 → 隔离推演 → 真实 Godot 证据 → 受控玩家实验 → 可解释门禁与安全回退。**
+**R0 行业与品类调研 → G0 人工立项 → G1 可丢弃原型 → G2 垂直切片 → G3 正式生产的准入判断。**
 
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
@@ -65,6 +65,17 @@ outputs\启动 Game Foundry.exe
 - G0 确认绑定宪章核心内容的摘要。后续改了支柱或承诺，旧确认自动失效；机制层普通迭代不会误伤它。
 - 当前真实连接器覆盖 Steam 商店元数据，不代表销量、利润或完整行业报告；它用于发现可比样本与反证，不伪造市场规模。
 
+### G2 垂直切片与生产准入
+
+- G1 无硬阻塞通过后，在 **Slice Room** 启动 G2；Director 根据当前项目生成可核对的切片合同草案。
+- 合同冻结代表性内容族、循环暴露、目标平台/输入/分辨率/FPS、最终品质描述和排除项；冻结后不再允许原地修改。
+- 目标平台输入与性能必须由当前切片重新产生有效技术证据；G1 旧证据不能冒充 G2 检查。
+- 冻结后必须新建真人 `player_behavior` 与 `echo` 实验；G1 旧玩家证据不会自动通过 G2。
+- 商业或公开传播项目需记录至少 3 名首次接触目标玩家：能复述玩法、记得具体瞬间、主动继续、能向朋友描述，四项均需至少 2 个正向且严格多于负向。
+- 最终品质样例必须是项目工作目录内真实文件；平台计算 SHA-256，人只做接受或退回。文件变化会使旧确认立即失效。
+- 产能预测只能使用已进入游戏并通过验收的实际单位成本，或乐观/正常/悲观三档；单位公式至少 20% 缓冲、剩余至少 3 个同类单位；正常档超期时 G2 保持阻塞，先砍范围再重算。
+- G2 门同时检查合同、技术、真人行为、回响、展示钩子、人工品质确认与产能；全部通过后由人放行进入 G3。
+
 也可以手动运行：
 
 ```powershell
@@ -98,6 +109,7 @@ pnpm run dev:server
 10. **DecisionCard**：重复稳定分歧才需要人选择；选中项保持开放，败者场景与实验放弃，主线仍不变。
 11. **明确提升**：CAS 校验、实验判定、技术／玩家证据、场景状态、快照与审计原子提交。
 12. **证据与回退**：G1 检查真实覆盖；方向错误时回退生成新修订，旧证据按依赖失效，历史不删除。
+13. **G2 Slice Room**：冻结切片合同，补齐技术、真人行为、回响、展示钩子、人工品质确认与产能，再放行到 G3。
 
 ### 已实现的核心能力
 
@@ -105,6 +117,7 @@ pnpm run dev:server
 
 - R0 研究快照、可核对事实、AI 推断、人工调研决定与 G0 确认形成独立于图编辑的硬门禁。
 - 12 类强类型节点与 8 种关系：宪章、玩家承诺、支柱、核心循环、机制、系统、约束、假设、实验、证据、决定、产物。
+- G2 合同、技术检查、真人行为/回响、展示钩子、品质文件摘要、产能预测和 G2 门共同决定是否进入正式生产。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
 - Design Health 不使用伪精确总分，只报告 `covered / thin / missing`、具体缺口和修复动作。
@@ -171,7 +184,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 54 项自动测试
+pnpm test                 # 当前 56 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -181,17 +194,18 @@ pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
 pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档、恢复、确认删除
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
+pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质、产能与进入 G3
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已完整打通 R0 调研 → 人工决策 → G0 人工确认 → G1 核心迭代；G3–G6 的正式生产、Beta/RC、发布和线上运营仍待实现。
+- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片与进入 G3 的准入判断；G3–G6 的正式生产、Beta/RC、发布和线上运营仍待实现。
 - 已检测到本地 Godot 4.7.2，版本匹配。
 - 缺少匹配的 Windows 导出模板，Windows 导出保持阻塞。
 - 缺少 Butler、itch 项目和凭据，公开发布保持阻塞。
@@ -276,6 +290,17 @@ pnpm run dev:server
 - G0 confirmation is bound to a digest of the charter-level nodes. Changing pillars or promises invalidates the confirmation; ordinary mechanic iteration does not.
 - This connector covers Steam storefront metadata, not sales, profit or a full industry report. It is evidence for comparable discovery and falsification, not fabricated market sizing.
 
+### G2 vertical slice and production readiness
+
+- After G1 has no hard blockers, start G2 in **Slice Room**; Director generates an editable slice contract draft from the current project.
+- Freezing locks the representative content family, loop exposure, target platform/input/resolution/FPS, final-quality description and exclusions.
+- Platform/input and performance checks must be produced for the frozen slice; old G1 evidence cannot masquerade as G2 checks.
+- New post-freeze human `player_behavior` and `echo` experiments are required; old G1 player evidence does not pass G2.
+- Commercial/public projects require at least 3 first-contact players across four dimensions: restate gameplay, remember a moment, want to continue and describe it to a friend. Each dimension needs at least 2 positives and a strict positive majority.
+- The final-quality sample must be a real file inside the project workspace. The platform hashes it with SHA-256; the human accepts or rejects it. Later file changes invalidate the approval.
+- Capacity uses only accepted actual unit costs or optimistic/normal/pessimistic estimates. The unit formula requires at least 3 remaining similar units and at least 20% buffer; an over-capacity normal estimate blocks G2 until scope is cut.
+- The G2 gate checks contract, platform/performance, post-freeze human behavior, echo, display hook, human quality approval and capacity together before a human can advance to G3.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -306,7 +331,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`R0 cited research → human research decision → G0 human charter confirmation → Director proposal → isolated scenario/search → paired blind tournament → pure player entry → real Godot trace → one human signal judgment → DecisionCard → explicit promotion → Evidence/G1 → rollback when wrong`
+`R0 cited research → human research decision → G0 human charter confirmation → Director proposal → isolated scenario/search → paired blind tournament → pure player entry → real Godot trace → Evidence/G1 → G2 frozen slice → platform checks + post-freeze behavior/echo + hook + quality approval + capacity fit → G3`
 
 ### Key guarantees
 
@@ -331,17 +356,18 @@ pnpm build
 pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
+pnpm run smoke:slice-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 54 passing tests. Five isolated browser smokes cover project lifecycle, environment settings/workspace configuration, R0/G0 research-to-charter confirmation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 56 passing tests. Six isolated browser smokes cover project lifecycle, environment settings/workspace configuration, R0/G0 research-to-charter confirmation, G2 slice readiness to G3, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- R0 research → human decision → G0 confirmation → G1 core iteration is integrated. G3–G6 production, Beta/RC, release and live operations remain to be built.
+- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness is integrated. G3–G6 production, Beta/RC, release and live operations remain to be built.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.

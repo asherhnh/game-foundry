@@ -104,7 +104,7 @@ export class IterationMemoryService {
       state.edges,
       freshnessList,
       state.project.revision,
-      this.research?.gateContext(projectId)
+      this.evidence.evaluationContext(projectId)
     )
       .filter((gate) => gate.status !== "passed")
       .flatMap((gate) =>
