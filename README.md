@@ -22,7 +22,7 @@ Game Foundry 不是通用图数据库、文档系统或聊天壳。它只解决�
 
 ### 一分钟快速启动
 
-环境要求：Node.js 24+、pnpm、Godot 4.7.2。
+环境要求：Node.js 24+、Godot 4.7.2。Windows 启动器会在 `pnpm` 不在 PATH 时，通过 Node.js 自带的 Corepack 自动取得项目锁定的 pnpm；只有直接执行下面的 pnpm 命令时才需先启用 pnpm。
 
 在 Windows 上直接双击：
 
@@ -39,6 +39,17 @@ outputs\启动 Game Foundry.exe
 5. 浏览器被强制结束时，最多约 20 秒心跳失效后自动退出。
 
 不需要额外停止脚本。详细操作见 [平台使用说明书](docs/平台使用说明书.md)。
+
+### 项目切换与项目中心
+
+- 全新安装不会默认载入 Ember Ring；首页只显示“新建我的项目”和“浏览示例项目”。
+- 顶部项目名旁的 **切换项目** 按钮打开“项目中心”。
+- 项目中心分为：**我的项目 / 已归档 / 示例项目**；示例区默认折叠。
+- 新建项目只填三项：名称、可选一句说明、起点模板（空白或三个示例模板）。
+- 从示例模板创建只复制意图图与关系，不复制场景、实验、轨迹、证据、锦标赛或审计运行数据。
+- 支持重命名、归档、恢复；永久删除只允许已归档用户项目，并必须输入准确项目名确认。
+- 当前项目保存在服务端 `meta`，刷新或重新启动仍回到上次项目；归档当前项目后自动切到最近用户项目，否则回首页。
+- 示例项目不可重命名、归档或删除；可以主动查看或以其为模板新建。
 
 也可以手动运行：
 
@@ -143,20 +154,21 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 46 项自动测试
+pnpm test                 # 当前 48 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
 
 pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
 pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
+pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档、恢复、确认删除
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
@@ -197,7 +209,7 @@ The current milestone deliberately focuses on the core design/iteration loop. Pu
 
 ### Quick start
 
-Requirements: Node.js 24+, pnpm and Godot 4.7.2.
+Requirements: Node.js 24+ and Godot 4.7.2. When pnpm is not on PATH, the Windows launcher automatically obtains the project-pinned pnpm through the Corepack bundled with Node.js. Direct pnpm commands below still require pnpm to be enabled first.
 
 On Windows, double-click:
 
@@ -213,6 +225,15 @@ Manual start:
 pnpm install
 pnpm run dev:server
 ```
+
+### Projects and Project Center
+
+- A fresh install opens an onboarding home instead of loading sample business data.
+- The top-bar **Switch project** button opens **My Projects / Archived / Sample Projects**; samples are collapsed.
+- Creating a project needs only a name, optional one-line description and a starter (blank or one of the three samples).
+- Creating from a sample copies only the intent graph and edges, never scenarios, experiments, traces, evidence, tournaments or audit run data.
+- User projects support rename, soft archive, restore and confirmed permanent deletion. Samples are read-only templates.
+- The active project is persisted server-side and restored after reload/restart.
 
 ### Three real Godot mechanisms
 
@@ -253,7 +274,7 @@ pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 46 passing tests. The two isolated browser smokes use temporary databases and local servers.
+The current automated suite has 48 passing tests. Three isolated browser smokes cover project lifecycle, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 

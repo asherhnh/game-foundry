@@ -62,29 +62,50 @@ if (Test-Foundry) {
   exit 0
 }
 
-$pnpmCommand = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
-if (-not $pnpmCommand) {
-  $pnpmCommand = Get-Command pnpm -ErrorAction SilentlyContinue
-}
-if (-not $pnpmCommand) {
-  throw "pnpm was not found. Install Node.js 24+ and enable pnpm."
-}
 $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
 if (-not $nodeCommand) {
   throw "Node.js was not found. Install Node.js 24+."
 }
 
+$pnpmCommand = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
+if (-not $pnpmCommand) {
+  $pnpmCommand = Get-Command pnpm -ErrorAction SilentlyContinue
+}
+$useCorepack = $false
+if (-not $pnpmCommand) {
+  $corepackCommand = Get-Command corepack.cmd -ErrorAction SilentlyContinue
+  if (-not $corepackCommand) {
+    $corepackCandidate = Join-Path (Split-Path -Parent $nodeCommand.Source) "corepack.cmd"
+    if (Test-Path -LiteralPath $corepackCandidate) {
+      $corepackCommand = Get-Item -LiteralPath $corepackCandidate
+    }
+  }
+  if (-not $corepackCommand) {
+    throw "pnpm was not found and Corepack is unavailable. Install Node.js 24+ with Corepack."
+  }
+  $pnpmCommand = $corepackCommand
+  $useCorepack = $true
+}
+
 Set-Location -LiteralPath $projectRoot
 if (-not (Test-Path -LiteralPath (Join-Path $projectRoot "node_modules"))) {
   Write-Host "First launch: installing dependencies..."
-  & $pnpmCommand.Source install --frozen-lockfile
+  if ($useCorepack) {
+    & $pnpmCommand.Source pnpm install --frozen-lockfile
+  } else {
+    & $pnpmCommand.Source install --frozen-lockfile
+  }
   if ($LASTEXITCODE -ne 0) {
     throw "Dependency installation failed."
   }
 }
 
 Write-Host "Building Game Foundry..."
-& $pnpmCommand.Source run build
+if ($useCorepack) {
+  & $pnpmCommand.Source pnpm run build
+} else {
+  & $pnpmCommand.Source run build
+}
 if ($LASTEXITCODE -ne 0) {
   throw "Build failed. See the output above."
 }

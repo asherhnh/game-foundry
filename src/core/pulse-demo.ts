@@ -6,7 +6,10 @@ export const PULSE_PROJECT_ID = "demo_pulse";
 
 export function seedPulse(database: FoundryDatabase, graph: GraphService, _evidence: EvidenceService): void {
   if (graph.listProjects().some((project) => project.id === PULSE_PROJECT_ID)) return;
-  graph.createProject("Pulse Gate", PULSE_PROJECT_ID);
+  graph.createProject("Pulse Gate", PULSE_PROJECT_ID, {
+    isSample: true,
+    description: "示例模板：单键节拍时机、移动目标与命中窗口实验。"
+  });
   graph.applyPatch(
     PULSE_PROJECT_ID,
     {

@@ -34,6 +34,9 @@ type EdgeRow = {
 type ProjectRow = {
   id: string;
   name: string;
+  description: string;
+  is_sample: number;
+  archived_at: string | null;
   stage: string;
   revision: number;
   created_at: string;
@@ -107,12 +110,27 @@ function mapEdge(row: EdgeRow): GraphEdge {
   };
 }
 
+function mapProject(row: ProjectRow): Project {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? "",
+    isSample: Boolean(row.is_sample),
+    archivedAt: row.archived_at ?? null,
+    stage: row.stage,
+    revision: Number(row.revision),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
 function findingKey(finding: RuleFinding): string {
   return `${finding.code}:${[...finding.nodeIds].sort().join(",")}`;
 }
 
 export class GraphService {
   constructor(private readonly database: FoundryDatabase) {
+    this.markBuiltInSamples();
     for (const project of this.listProjects()) {
       const existing = this.database.db
         .prepare("SELECT 1 FROM graph_revisions WHERE project_id = ? AND revision = ?")
@@ -123,16 +141,32 @@ export class GraphService {
     }
   }
 
-  createProject(name: string, id = `project_${randomUUID().slice(0, 8)}`): Project {
+  createProject(
+    name: string,
+    id = `project_${randomUUID().slice(0, 8)}`,
+    options: { description?: string; isSample?: boolean } = {}
+  ): Project {
+    const normalizedName = name.trim();
+    if (!normalizedName) throw new Error("Project name is required.");
     const timestamp = nowIso();
-    const project: Project = { id, name, stage: "G0", revision: 1, createdAt: timestamp, updatedAt: timestamp };
+    const project: Project = {
+      id,
+      name: normalizedName,
+      description: options.description?.trim() ?? "",
+      isSample: options.isSample === true,
+      archivedAt: null,
+      stage: "G0",
+      revision: 1,
+      createdAt: timestamp,
+      updatedAt: timestamp
+    };
     this.database.transaction(() => {
       this.database.db
         .prepare(
-          `INSERT INTO projects(id, name, stage, revision, created_at, updated_at)
-           VALUES (?, ?, 'G0', 1, ?, ?)`
+          `INSERT INTO projects(id, name, description, is_sample, archived_at, stage, revision, created_at, updated_at)
+           VALUES (?, ?, ?, ?, NULL, 'G0', 1, ?, ?)`
         )
-        .run(id, name, timestamp, timestamp);
+        .run(id, normalizedName, project.description, project.isSample ? 1 : 0, timestamp, timestamp);
       this.writeRevisionSnapshot({ project, nodes: [], edges: [] }, "project.create", id, "System", timestamp);
     });
     return project;
@@ -143,26 +177,186 @@ export class GraphService {
       .prepare("SELECT * FROM projects WHERE id = ?")
       .get(projectId) as ProjectRow | undefined;
     if (!row) throw new Error(`Unknown project: ${projectId}`);
-    return {
-      id: row.id,
-      name: row.name,
-      stage: row.stage,
-      revision: Number(row.revision),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    };
+    return mapProject(row);
   }
 
-  listProjects(): Project[] {
-    const rows = this.database.db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as ProjectRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      stage: row.stage,
-      revision: Number(row.revision),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
-    }));
+  listProjects(includeArchived = true): Project[] {
+    const rows = this.database.db
+      .prepare(
+        includeArchived
+          ? "SELECT * FROM projects ORDER BY updated_at DESC"
+          : "SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC"
+      )
+      .all() as ProjectRow[];
+    return rows.map(mapProject);
+  }
+
+  private markBuiltInSamples(): void {
+    const samples = [
+      ["demo_ember", "示例模板：余烬热量、停手、释放与破绽窗口的资源管理微实验。"],
+      ["holdout_lantern_jug", "示例模板：双壶量水的规划谜题与 BFS 最短路径验证。"],
+      ["demo_pulse", "示例模板：单键节拍时机、移动目标与命中窗口实验。"]
+    ] as const;
+    const update = this.database.db.prepare(
+      "UPDATE projects SET is_sample = 1, description = ? WHERE id = ?"
+    );
+    for (const [id, description] of samples) update.run(description, id);
+  }
+
+  private normalizeProjectName(projectId: string | null, rawName: string): string {
+    const name = rawName.trim();
+    if (!name) throw new Error("项目名称不能为空。");
+    if (name.length > 80) throw new Error("项目名称不能超过 80 个字符。");
+    const duplicate = this.database.db
+      .prepare(
+        `SELECT id FROM projects
+         WHERE lower(name) = lower(?) AND (? IS NULL OR id != ?) LIMIT 1`
+      )
+      .get(name, projectId, projectId) as { id: string } | undefined;
+    if (duplicate) throw new Error(`已存在同名项目：${name}`);
+    return name;
+  }
+
+  getActiveProjectId(): string | null {
+    const row = this.database.db
+      .prepare("SELECT value FROM meta WHERE key = 'active_project_id'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) return null;
+    const project = this.database.db
+      .prepare("SELECT archived_at FROM projects WHERE id = ?")
+      .get(row.value) as { archived_at: string | null } | undefined;
+    if (!project || project.archived_at) {
+      this.database.db.prepare("DELETE FROM meta WHERE key = 'active_project_id'").run();
+      return null;
+    }
+    return row.value;
+  }
+
+  setActiveProjectId(projectId: string): Project {
+    const project = this.getProject(projectId);
+    if (project.archivedAt) throw new Error("归档项目不能设为当前项目，请先恢复。");
+    this.database.db
+      .prepare(
+        `INSERT INTO meta(key, value) VALUES ('active_project_id', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(projectId);
+    return project;
+  }
+
+  renameProject(projectId: string, rawName: string): Project {
+    const current = this.getProject(projectId);
+    if (current.isSample) throw new Error("示例项目不可重命名；请以它为模板新建项目。");
+    const name = this.normalizeProjectName(projectId, rawName);
+    const timestamp = nowIso();
+    this.database.transaction(() => {
+      this.database.db
+        .prepare("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?")
+        .run(name, timestamp, projectId);
+      this.appendAudit(
+        projectId,
+        current.revision,
+        "User via Project Center",
+        "project.rename",
+        projectId,
+        { from: current.name, to: name },
+        timestamp
+      );
+    });
+    return this.getProject(projectId);
+  }
+
+  archiveProject(projectId: string): Project {
+    const current = this.getProject(projectId);
+    if (current.isSample) throw new Error("示例项目不可归档。");
+    if (current.archivedAt) return current;
+    const timestamp = nowIso();
+    this.database.transaction(() => {
+      this.database.db
+        .prepare("UPDATE projects SET archived_at = ?, updated_at = ? WHERE id = ?")
+        .run(timestamp, timestamp, projectId);
+      if (this.getActiveProjectId() === projectId) {
+        this.database.db.prepare("DELETE FROM meta WHERE key = 'active_project_id'").run();
+      }
+      this.appendAudit(projectId, current.revision, "User via Project Center", "project.archive", projectId, {}, timestamp);
+    });
+    return this.getProject(projectId);
+  }
+
+  restoreProject(projectId: string): Project {
+    const current = this.getProject(projectId);
+    if (!current.archivedAt) return current;
+    const timestamp = nowIso();
+    this.database.transaction(() => {
+      this.database.db
+        .prepare("UPDATE projects SET archived_at = NULL, updated_at = ? WHERE id = ?")
+        .run(timestamp, projectId);
+      this.appendAudit(projectId, current.revision, "User via Project Center", "project.restore", projectId, {}, timestamp);
+    });
+    return this.getProject(projectId);
+  }
+
+  deleteProject(projectId: string, confirmation: string): void {
+    const current = this.getProject(projectId);
+    if (current.isSample) throw new Error("示例项目不可永久删除。");
+    if (!current.archivedAt) throw new Error("项目必须先归档，才能永久删除。");
+    if (confirmation !== current.name) throw new Error("确认名称与项目名不一致，未删除。");
+    this.database.transaction(() => {
+      this.database.db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+      if (this.getActiveProjectId() === projectId) {
+        this.database.db.prepare("DELETE FROM meta WHERE key = 'active_project_id'").run();
+      }
+    });
+  }
+
+  cloneProject(templateId: string, rawName: string, description = ""): Project {
+    const source = this.getState(templateId);
+    const name = this.normalizeProjectName(null, rawName);
+    return this.database.transaction(() => {
+      const project = this.createProject(name, `project_${randomUUID().slice(0, 8)}`, {
+        description: description.trim() || `基于「${source.project.name}」模板创建`,
+        isSample: false
+      });
+      if (!source.nodes.length) return project;
+      this.applyPatch(
+        project.id,
+        {
+          id: `patch_template_${randomUUID().slice(0, 8)}`,
+          baseRevision: 1,
+          title: `从「${source.project.name}」模板建立项目`,
+          rationale: "只复制意图图与关系，不复制示例的实验、证据、场景或运行记录。",
+          confidence: 0.8,
+          assumptions: [],
+          operations: [
+            ...source.nodes.map((node) => ({
+              kind: "add_node" as const,
+              node: {
+                id: node.id,
+                type: node.type,
+                title: node.title,
+                subtitle: node.subtitle,
+                data: structuredClone(node.data)
+              }
+            })),
+            ...source.edges.map((edge) => ({
+              kind: "add_edge" as const,
+              edge: { id: edge.id, from: edge.from, to: edge.to, type: edge.type }
+            })),
+            ...(source.nodes.some((node) => node.type === "charter")
+              ? [
+                  {
+                    kind: "update_node" as const,
+                    id: source.nodes.find((node) => node.type === "charter")!.id,
+                    title: name
+                  }
+                ]
+              : [])
+          ]
+        },
+        "User via Project Center"
+      );
+      return this.getProject(project.id);
+    });
   }
 
   getNodes(projectId: string): GraphNode[] {

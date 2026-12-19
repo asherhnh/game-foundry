@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { FoundryRuntime } from "../core/foundry.js";
-import { GraphValidationError, RevisionConflictError } from "../core/graph.js";
+import { GraphService, GraphValidationError, RevisionConflictError } from "../core/graph.js";
 import { analyzeDesign } from "../core/rules.js";
 import { analyzeSimulation } from "../core/simulation.js";
 
@@ -47,14 +47,15 @@ function isLoopbackHost(hostHeader: string | undefined): boolean {
   return host === "127.0.0.1" || host === "localhost";
 }
 
-function allowedOrigin(origin: string | undefined): boolean {
+function allowedOrigin(origin: string | undefined, hostHeader?: string): boolean {
   if (!origin) return true;
   try {
     const url = new URL(origin);
-    return (
-      (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
-      ["4317", "4173"].includes(url.port)
-    );
+    if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return false;
+    if (["4317", "4173"].includes(url.port)) return true;
+    if (!hostHeader) return false;
+    const host = new URL(`http://${hostHeader}`);
+    return (host.hostname === "127.0.0.1" || host.hostname === "localhost") && host.port === url.port;
   } catch {
     return false;
   }
@@ -85,7 +86,7 @@ export function createFoundryServer(
       sendJson(response, 403, { error: "Host is not loopback." });
       return;
     }
-    if (!allowedOrigin(request.headers.origin)) {
+    if (!allowedOrigin(request.headers.origin, request.headers.host)) {
       sendJson(response, 403, { error: "Origin is not allowed." });
       return;
     }
@@ -252,6 +253,67 @@ async function handleApi(
   url: URL
 ): Promise<void> {
   const projectId = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+  const projectListPayload = (project?: ReturnType<GraphService["getProject"]>) => ({
+    ...(project ? { project } : {}),
+    projects: runtime.graph.listProjects(true),
+    activeProjectId: runtime.graph.getActiveProjectId()
+  });
+  if (url.pathname === "/api/projects" && request.method === "GET") {
+    sendJson(response, 200, projectListPayload());
+    return;
+  }
+  if (url.pathname === "/api/projects" && request.method === "POST") {
+    const body = await readJson<{
+      name?: string;
+      description?: string;
+      templateId?: string | null;
+    }>(request);
+    if (!body.name?.trim()) throw new Error("项目名称不能为空。");
+    let project: ReturnType<GraphService["getProject"]>;
+    if (body.templateId && body.templateId !== "blank") {
+      const template = runtime.graph.getProject(body.templateId);
+      if (!template.isSample) throw new Error("只能从系统示例模板创建项目。");
+      project = runtime.graph.cloneProject(template.id, body.name, body.description ?? "");
+    } else {
+      project = runtime.graph.createProject(body.name, undefined, {
+        description: body.description ?? "",
+        isSample: false
+      });
+    }
+    runtime.graph.setActiveProjectId(project.id);
+    sendJson(response, 200, projectListPayload(project));
+    return;
+  }
+  const projectRoute = /^\/api\/projects\/([^/]+)$/.exec(url.pathname);
+  if (projectRoute && request.method === "PATCH") {
+    const body = await readJson<{ name?: string }>(request);
+    if (!body.name) throw new Error("项目名称不能为空。");
+    const project = runtime.graph.renameProject(decodeURIComponent(projectRoute[1]), body.name);
+    sendJson(response, 200, projectListPayload(project));
+    return;
+  }
+  if (projectRoute && request.method === "DELETE") {
+    const body = await readJson<{ confirmName?: string }>(request);
+    if (!body.confirmName) throw new Error("永久删除需要输入准确项目名确认。");
+    runtime.graph.deleteProject(decodeURIComponent(projectRoute[1]), body.confirmName);
+    sendJson(response, 200, projectListPayload());
+    return;
+  }
+  const projectActionRoute = /^\/api\/projects\/([^/]+)\/(active|archive|restore)$/.exec(url.pathname);
+  if (projectActionRoute && request.method === "POST") {
+    const target = decodeURIComponent(projectActionRoute[1]);
+    const action = projectActionRoute[2];
+    if (action === "active") {
+      const project = runtime.graph.setActiveProjectId(target);
+      sendJson(response, 200, projectListPayload(project));
+      return;
+    }
+    const project = action === "archive"
+      ? runtime.graph.archiveProject(target)
+      : runtime.graph.restoreProject(target);
+    sendJson(response, 200, projectListPayload(project));
+    return;
+  }
   const screenshotRoute = /^\/api\/labs\/sessions\/([^/]+)\/screenshots\/(start|result)$/.exec(url.pathname);
   if (screenshotRoute && request.method === "GET") {
     const screenshotPath = runtime.labs.screenshot(
@@ -271,6 +333,9 @@ async function handleApi(
     return;
   }
   if (url.pathname === "/api/state" && request.method === "GET") {
+    if (runtime.graph.getProject(projectId).archivedAt) {
+      throw new Error("该项目已归档，请先在项目中心恢复后再打开。");
+    }
     const state = runtime.graph.getState(projectId);
     const findings = runtime.evidence.gates(projectId);
     const evidence = runtime.evidence.list(projectId);

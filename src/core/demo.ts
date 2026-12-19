@@ -6,7 +6,10 @@ export const DEMO_PROJECT_ID = "demo_ember";
 
 export function seedDemo(database: FoundryDatabase, graph: GraphService, evidence: EvidenceService): void {
   if (graph.listProjects().some((project) => project.id === DEMO_PROJECT_ID)) return;
-  graph.createProject("Ember Ring", DEMO_PROJECT_ID);
+  graph.createProject("Ember Ring", DEMO_PROJECT_ID, {
+    isSample: true,
+    description: "示例模板：余烬热量、停手、释放与破绽窗口的资源管理微实验。"
+  });
   graph.applyPatch(
     DEMO_PROJECT_ID,
     {

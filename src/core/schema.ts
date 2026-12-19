@@ -54,6 +54,9 @@ export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
+  description: z.string().default(""),
+  isSample: z.boolean().default(false),
+  archivedAt: z.string().nullable().default(null),
   stage: z.string(),
   revision: z.number().int().positive(),
   createdAt: z.string(),

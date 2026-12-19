@@ -3,9 +3,11 @@ import { LabScreenshot } from "./LabScreenshot";
 import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import {
   Activity,
+  Archive,
   ArrowRight,
   Boxes,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleDot,
@@ -14,16 +16,21 @@ import {
   Compass,
   FileCheck2,
   FlaskConical,
+  FolderKanban,
+  FolderOpen,
   GitBranch,
   Hammer,
   MessageSquareText,
   PackageCheck,
+  Pencil,
   Play,
+  Plus,
   Radio,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Layers3,
   TerminalSquare,
   TestTube2,
@@ -406,9 +413,20 @@ type Scenario = {
   createdAt: string;
   updatedAt: string;
 };
+type ProjectSummary = {
+  id: string;
+  name: string;
+  description: string;
+  isSample: boolean;
+  archivedAt: string | null;
+  stage: string;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+};
 type StatePayload = {
-  project: { id: string; name: string; stage: string; revision: number };
-  projects: Array<{ id: string; name: string; stage: string; revision: number }>;
+  project: ProjectSummary;
+  projects: ProjectSummary[];
   nodes: Node[];
   edges: Edge[];
   gates: Gate[];
@@ -522,6 +540,18 @@ export function App() {
   const [view, setView] = useState<View>("studio");
   const [state, setState] = useState<StatePayload | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [booted, setBooted] = useState(false);
+  const [projectCenterOpen, setProjectCenterOpen] = useState(false);
+  const [projectPanel, setProjectPanel] = useState<"list" | "create" | "archived">("list");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectDescription, setNewProjectDescription] = useState("");
+  const [newProjectTemplateId, setNewProjectTemplateId] = useState("blank");
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState("");
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
+  const [projectActionMessage, setProjectActionMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -556,6 +586,7 @@ export function App() {
   const tokenRef = useRef<string>("");
   const requestedReviewsRef = useRef<Set<string>>(new Set());
   const messagesRef = useRef<HTMLDivElement>(null);
+  const projectModalRef = useRef<HTMLElement>(null);
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(path, {
@@ -581,29 +612,226 @@ export function App() {
   }
 
   async function switchProject(projectId: string) {
-    if (!projectId || projectId === state?.project.id) return;
+    if (!projectId) return;
+    if (projectId === state?.project.id) {
+      setProjectCenterOpen(false);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await refresh(projectId);
+      const next = await api<StatePayload>(`/api/state?projectId=${encodeURIComponent(projectId)}`);
+      const listing = await api<{ projects: ProjectSummary[]; activeProjectId: string | null }>(
+        `/api/projects/${encodeURIComponent(projectId)}/active`,
+        { method: "POST", body: "{}" }
+      );
+      setState(next);
+      setActiveProjectId(next.project.id);
+      setProjects(listing.projects);
+      window.localStorage.setItem("gameFoundry.activeProjectId", next.project.id);
       setProposal(null);
+      setProposalPrompt("");
+      setLayerPrompt("");
       setPreviewFindings([]);
       setSelectedScenarioId(null);
       setSelectedExperimentId(null);
       setExperimentScenarioId("");
       setSelectedNodeId(null);
       setSearchReport(null);
+      setTournamentMessage(null);
       setRollbackMessage(null);
+      setCaptureMessage(null);
+      setMicroLabRun(null);
+      setMicroLabMessage(null);
+      setReviewingSessionId(null);
+      setProjectActionMessage(null);
+      setProjectCenterOpen(false);
+      setProjectPanel("list");
+      setEditingProjectId(null);
+      setDeleteTargetId(null);
       setView("studio");
       setMessages([
         {
           id: `switch-${Date.now()}`,
           role: "assistant",
-          text: "已切换项目。这个项目的节点、场景、实验、证据与门禁都从同一套领域记录读取；没有复制任何 Ember Ring 专用规则。"
+          text: `已打开「${next.project.name}」。这里只显示这个项目的节点、场景、实验、证据与门禁；需要切换时点顶部的项目按钮。`
         }
       ]);
     } catch (switchError) {
       setError(switchError instanceof Error ? switchError.message : String(switchError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function resetWorkspaceForNewProject(project: ProjectSummary) {
+    setProposal(null);
+    setProposalPrompt("");
+    setLayerPrompt("");
+    setPreviewFindings([]);
+    setSelectedScenarioId(null);
+    setSelectedExperimentId(null);
+    setExperimentScenarioId("");
+    setSelectedNodeId(null);
+    setSearchReport(null);
+    setTournamentMessage(null);
+    setRollbackMessage(null);
+    setCaptureMessage(null);
+    setMicroLabRun(null);
+    setMicroLabMessage(null);
+    setReviewingSessionId(null);
+    setProjectActionMessage(null);
+    setProjectCenterOpen(false);
+    setProjectPanel("list");
+    setView("studio");
+    setMessages([
+      {
+        id: `created-${Date.now()}`,
+        role: "assistant",
+        text: `「${project.name}」已创建并设为当前项目。你可以直接在 Director Studio 输入想验证的玩家体验或机制。`
+      }
+    ]);
+  }
+
+  async function createProject() {
+    if (!newProjectName.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    setProjectActionMessage(null);
+    try {
+      const created = await api<{
+        project: ProjectSummary;
+        projects: ProjectSummary[];
+        activeProjectId: string;
+      }>("/api/projects", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newProjectName,
+          description: newProjectDescription,
+          templateId: newProjectTemplateId
+        })
+      });
+      const next = await api<StatePayload>(`/api/state?projectId=${encodeURIComponent(created.project.id)}`);
+      setProjects(created.projects);
+      setActiveProjectId(created.project.id);
+      setState(next);
+      window.localStorage.setItem("gameFoundry.activeProjectId", created.project.id);
+      setNewProjectName("");
+      setNewProjectDescription("");
+      setNewProjectTemplateId("blank");
+      resetWorkspaceForNewProject(created.project);
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : String(createError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renameProject(projectId: string) {
+    if (!editingProjectName.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const payload = await api<{ project: ProjectSummary; projects: ProjectSummary[] }>(
+        `/api/projects/${encodeURIComponent(projectId)}`,
+        { method: "PATCH", body: JSON.stringify({ name: editingProjectName }) }
+      );
+      setProjects(payload.projects);
+      if (state?.project.id === projectId) {
+        await refresh(projectId);
+      }
+      setEditingProjectId(null);
+      setEditingProjectName("");
+      setProjectActionMessage(`已重命名为「${payload.project.name}」。`);
+    } catch (renameError) {
+      setError(renameError instanceof Error ? renameError.message : String(renameError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function archiveProject(projectId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const wasActive = state?.project.id === projectId;
+      const payload = await api<{
+        project: ProjectSummary;
+        projects: ProjectSummary[];
+        activeProjectId: string | null;
+      }>(`/api/projects/${encodeURIComponent(projectId)}/archive`, { method: "POST", body: "{}" });
+      const remaining = payload.projects.filter((project) => !project.isSample && !project.archivedAt);
+      if (wasActive) {
+        const nextProject =
+          remaining.find((project) => project.id !== projectId) ??
+          payload.projects.find((project) => !project.isSample && !project.archivedAt) ??
+          null;
+        if (nextProject) {
+          const next = await api<StatePayload>(`/api/state?projectId=${encodeURIComponent(nextProject.id)}`);
+          await api(`/api/projects/${encodeURIComponent(nextProject.id)}/active`, {
+            method: "POST",
+            body: "{}"
+          });
+          setState(next);
+          setActiveProjectId(next.project.id);
+          resetWorkspaceForNewProject(next.project);
+          setMessages([
+            {
+              id: `archive-switch-${Date.now()}`,
+              role: "assistant",
+              text: `项目已归档；已切换到「${next.project.name}」。`
+            }
+          ]);
+          window.localStorage.setItem("gameFoundry.activeProjectId", next.project.id);
+        } else {
+          setState(null);
+          setActiveProjectId(null);
+          window.localStorage.removeItem("gameFoundry.activeProjectId");
+        }
+      }
+      setProjects(payload.projects);
+      setProjectActionMessage(`已归档「${payload.project.name}」；数据完整保留，可在“已归档”恢复。`);
+    } catch (archiveError) {
+      setError(archiveError instanceof Error ? archiveError.message : String(archiveError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreProject(projectId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const payload = await api<{ project: ProjectSummary; projects: ProjectSummary[] }>(
+        `/api/projects/${encodeURIComponent(projectId)}/restore`,
+        { method: "POST", body: "{}" }
+      );
+      setProjects(payload.projects);
+      setProjectActionMessage(`已恢复「${payload.project.name}」，可重新打开。`);
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : String(restoreError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteArchivedProject() {
+    if (!deleteTargetId || !deleteConfirmName || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const payload = await api<{ projects: ProjectSummary[] }>(
+        `/api/projects/${encodeURIComponent(deleteTargetId)}`,
+        { method: "DELETE", body: JSON.stringify({ confirmName: deleteConfirmName }) }
+      );
+      setProjects(payload.projects);
+      setDeleteTargetId(null);
+      setDeleteConfirmName("");
+      setProjectActionMessage("项目及其从属数据已永久删除。");
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : String(deleteError));
     } finally {
       setBusy(false);
     }
@@ -640,16 +868,49 @@ export function App() {
           }).catch(() => undefined);
         };
         window.addEventListener("pagehide", closeWorkbench);
-        const next = await fetch("/api/state", { headers: { "x-foundry-token": adminToken } }).then((response) => {
-          if (!response.ok) throw new Error("Unable to load project state.");
-          return response.json() as Promise<StatePayload>;
+        const listing = await fetch("/api/projects", { headers: { "x-foundry-token": adminToken } }).then((response) => {
+          if (!response.ok) throw new Error("无法读取项目列表。");
+          return response.json() as Promise<{ projects: ProjectSummary[]; activeProjectId: string | null }>;
         });
+        const savedId = window.localStorage.getItem("gameFoundry.activeProjectId");
+        const candidateIds = [listing.activeProjectId, savedId].filter(
+          (value): value is string => Boolean(value)
+        );
+        let target = listing.projects.find(
+          (project) => candidateIds.includes(project.id) && !project.archivedAt
+        )?.id;
+        if (!target) {
+          target = listing.projects.find((project) => !project.isSample && !project.archivedAt)?.id;
+        }
         if (active) {
-          setState(next);
-          setActiveProjectId(next.project.id);
+          setProjects(listing.projects);
+          setActiveProjectId(target ?? null);
+        }
+        if (target) {
+          const next = await fetch(`/api/state?projectId=${encodeURIComponent(target)}`, {
+            headers: { "x-foundry-token": adminToken }
+          }).then((response) => {
+            if (!response.ok) throw new Error("无法读取当前项目。");
+            return response.json() as Promise<StatePayload>;
+          });
+          if (active) {
+            setState(next);
+            setMessages([
+              {
+                id: `boot-${Date.now()}`,
+                role: "assistant",
+                text: `已打开「${next.project.name}」。你可以直接说想验证的玩家体验或机制；这里只显示这个项目自己的数据。`
+              }
+            ]);
+            window.localStorage.setItem("gameFoundry.activeProjectId", next.project.id);
+          }
+        } else if (active) {
+          setState(null);
         }
       } catch (bootError) {
         if (active) setError(bootError instanceof Error ? bootError.message : String(bootError));
+      } finally {
+        if (active) setBooted(true);
       }
     }
     void boot();
@@ -664,6 +925,20 @@ export function App() {
     const scroller = messagesRef.current;
     if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   }, [messages, busy]);
+
+  useEffect(() => {
+    if (!projectCenterOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    projectModalRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setProjectCenterOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [projectCenterOpen, busy]);
 
   const activeCaptureExperimentId = selectedExperimentId ?? state?.experiments[0]?.id ?? null;
   const pendingCapture =
@@ -1338,6 +1613,195 @@ export function App() {
     return ids;
   }, [proposal]);
 
+  const myProjects = projects.filter((project) => !project.isSample && !project.archivedAt);
+  const archivedProjects = projects.filter((project) => !project.isSample && project.archivedAt);
+  const sampleProjects = projects.filter((project) => project.isSample);
+  const createTemplates: Array<{ id: string; name: string; description: string }> = [
+    { id: "blank", name: "空白项目", description: "仅建立意图图，不预设 Godot 机制插件；适合先整理设计问题。" },
+    ...sampleProjects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      description: project.description
+    }))
+  ];
+
+  function renderProjectCenter() {
+    if (!projectCenterOpen) return null;
+    return (
+      <div className="project-modal-backdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) setProjectCenterOpen(false);
+      }}>
+        <section ref={projectModalRef} tabIndex={-1} className="project-modal" role="dialog" aria-modal="true" aria-label="项目中心">
+          <header className="project-modal-head">
+            <div>
+              <small>PROJECT CENTER</small>
+              <h2>我的项目</h2>
+              <p>示例模板只作为起点；你的项目数据、修订和证据完全隔离。</p>
+            </div>
+            <button className="modal-close" aria-label="关闭项目中心" disabled={busy} onClick={() => setProjectCenterOpen(false)}><X size={18} /></button>
+          </header>
+          <nav className="project-modal-tabs">
+            <button className={projectPanel === "list" ? "active" : ""} onClick={() => setProjectPanel("list")}>项目列表 <span>{myProjects.length}</span></button>
+            <button className={projectPanel === "create" ? "active" : ""} onClick={() => {
+              setProjectPanel("create");
+              setProjectActionMessage(null);
+            }}><Plus size={13} />新建项目</button>
+            <button className={projectPanel === "archived" ? "active" : ""} onClick={() => setProjectPanel("archived")}>已归档 <span>{archivedProjects.length}</span></button>
+          </nav>
+          {projectActionMessage && <div className="project-action-message"><Check size={14} />{projectActionMessage}</div>}
+
+          {projectPanel === "create" && (
+            <div className="project-create-panel">
+              <label className="project-field">
+                <span>项目名称</span>
+                <input autoFocus maxLength={80} value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="例如：雾港快递" />
+              </label>
+              <label className="project-field">
+                <span>一句说明（可选）</span>
+                <textarea rows={2} value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder="只写这个项目最值得验证的体验，不需要商业计划书。" />
+              </label>
+              <div className="project-template-label"><strong>起点模板</strong><small>从示例模板创建时只复制意图图与关系，不复制场景、实验、证据或运行数据。</small></div>
+              <div className="project-template-grid">
+                {createTemplates.map((template) => (
+                  <button type="button" key={template.id} className={`project-template-option ${newProjectTemplateId === template.id ? "active" : ""}`} onClick={() => setNewProjectTemplateId(template.id)}>
+                    <strong>{template.name}</strong>
+                    <small>{template.description || "从空白意图图开始"}</small>
+                  </button>
+                ))}
+              </div>
+              <div className="project-create-actions">
+                <button className="secondary-action" disabled={busy} onClick={() => setProjectPanel("list")}>取消</button>
+                <button className="primary-action" disabled={busy || !newProjectName.trim()} onClick={() => void createProject()}><Plus size={14} />{busy ? "创建中…" : "创建并打开"}</button>
+              </div>
+            </div>
+          )}
+
+          {projectPanel === "archived" && (
+            <div className="project-archived-panel">
+              {archivedProjects.length === 0 ? (
+                <div className="project-empty-state"><Archive size={24} /><strong>没有已归档项目</strong><p>归档只是移出默认列表，数据不会删除，可随时恢复。</p></div>
+              ) : archivedProjects.map((project) => (
+                <article className="project-archive-card" key={project.id}>
+                  <div>
+                    <strong>{project.name}</strong>
+                    <p>{project.description || "没有项目说明"}</p>
+                    <small>{project.stage} · rev {project.revision} · 归档于 {displayDate(project.archivedAt)}</small>
+                  </div>
+                  <div className="project-card-actions">
+                    <button disabled={busy} onClick={() => void restoreProject(project.id)}><RotateCcw size={13} />恢复</button>
+                    <button className="danger" disabled={busy} onClick={() => {
+                      setDeleteTargetId(project.id);
+                      setDeleteConfirmName("");
+                    }}><Trash2 size={13} />永久删除</button>
+                  </div>
+                  {deleteTargetId === project.id && (
+                    <div className="project-delete-confirm">
+                      <p>永久删除会移除该项目及全部从属数据，无法恢复。请输入准确项目名确认：</p>
+                      <input aria-label="确认项目名称" value={deleteConfirmName} onChange={(event) => setDeleteConfirmName(event.target.value)} placeholder={project.name} />
+                      <div>
+                        <button disabled={busy} onClick={() => { setDeleteTargetId(null); setDeleteConfirmName(""); }}>取消</button>
+                        <button className="danger" disabled={busy || deleteConfirmName !== project.name} onClick={() => void deleteArchivedProject()}>确认永久删除</button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {projectPanel === "list" && (
+            <div className="project-list-panel">
+              <div className="project-section-head"><div><strong>我的项目</strong><small>只显示你创建的项目</small></div><button className="primary-compact" onClick={() => setProjectPanel("create")}><Plus size={13} />新建项目</button></div>
+              {myProjects.length === 0 ? (
+                <div className="project-empty-state">
+                  <FolderKanban size={26} />
+                  <strong>还没有自己的项目</strong>
+                  <p>先创建一个项目。示例模板不会自动混入你的工作区。</p>
+                  <button className="primary-action" onClick={() => setProjectPanel("create")}><Plus size={14} />创建我的第一个项目</button>
+                </div>
+              ) : (
+                <div className="project-card-list">
+                  {myProjects.map((project) => (
+                    <article className={`project-card ${state?.project.id === project.id ? "active" : ""}`} key={project.id}>
+                      <div className="project-card-main">
+                        <div className="project-card-title"><strong>{project.name}</strong>{state?.project.id === project.id && <span>当前项目</span>}</div>
+                        <p>{project.description || "没有项目说明"}</p>
+                        <small>{project.stage} · rev {project.revision} · 更新于 {displayDate(project.updatedAt)}</small>
+                      </div>
+                      {editingProjectId === project.id ? (
+                        <div className="project-rename-form">
+                          <input autoFocus maxLength={80} value={editingProjectName} onChange={(event) => setEditingProjectName(event.target.value)} />
+                          <button disabled={busy || !editingProjectName.trim()} onClick={() => void renameProject(project.id)}>保存</button>
+                          <button disabled={busy} onClick={() => { setEditingProjectId(null); setEditingProjectName(""); }}>取消</button>
+                        </div>
+                      ) : (
+                        <div className="project-card-actions">
+                          <button className="open" disabled={busy || state?.project.id === project.id} onClick={() => void switchProject(project.id)}><FolderOpen size={13} />{state?.project.id === project.id ? "已打开" : "打开"}</button>
+                          <button disabled={busy} onClick={() => { setEditingProjectId(project.id); setEditingProjectName(project.name); }}><Pencil size={13} />重命名</button>
+                          <button disabled={busy} onClick={() => void archiveProject(project.id)}><Archive size={13} />归档</button>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+              <details className="sample-projects">
+                <summary><span><strong>示例项目</strong><small>系统模板，不是你的开发项目</small></span><b>{sampleProjects.length}</b></summary>
+                <div className="project-card-list">
+                  {sampleProjects.map((project) => (
+                    <article className={`project-card sample ${state?.project.id === project.id ? "active" : ""}`} key={project.id}>
+                      <div className="project-card-main">
+                        <div className="project-card-title"><strong>{project.name}</strong><span className="sample-badge">示例</span>{state?.project.id === project.id && <span>当前查看</span>}</div>
+                        <p>{project.description}</p>
+                        <small>{project.stage} · rev {project.revision} · 仅作演示与模板</small>
+                      </div>
+                      <div className="project-card-actions">
+                        <button className="open" disabled={busy} onClick={() => void switchProject(project.id)}><FolderOpen size={13} />打开示例</button>
+                        <button disabled={busy} onClick={() => {
+                          setNewProjectTemplateId(project.id);
+                          setNewProjectName(`${project.name} · 我的项目`);
+                          setNewProjectDescription("");
+                          setProjectPanel("create");
+                        }}><Plus size={13} />以它为模板新建</button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </details>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  if (!booted) {
+    return <div className="project-boot-screen"><div className="brand-mark"><Hammer size={22} /></div><strong>正在打开 Game Foundry…</strong></div>;
+  }
+
+  if (!state) {
+    return (
+      <div className="project-onboarding">
+        <header className="onboarding-brand"><div className="brand-mark"><Hammer size={20} /></div><div><strong>Game Foundry</strong><small>AI-native game design foundry</small></div></header>
+        <main className="onboarding-main">
+          <div className="onboarding-eyebrow">你的本地游戏设计工作台</div>
+          <h1>从你的项目开始。</h1>
+          <p>这里不会默认打开示例或测试数据。先创建自己的项目，或者主动查看示例模板。</p>
+          <div className="onboarding-actions">
+            <button className="primary-action large" onClick={() => { setProjectPanel("create"); setProjectCenterOpen(true); }}><Plus size={18} />新建我的项目</button>
+            <button className="secondary-action large" onClick={() => { setProjectPanel("list"); setProjectCenterOpen(true); }}><FolderKanban size={17} />浏览示例项目{archivedProjects.length > 0 ? ` · 已归档 ${archivedProjects.length}` : ""}</button>
+          </div>
+          <div className="onboarding-points">
+            <div><span>01</span><strong>项目之间彻底隔离</strong><p>每个项目独立保存意图图、场景、实验、证据和门禁。</p></div>
+            <div><span>02</span><strong>示例只是模板</strong><p>从示例新建时只复制意图图，不带走演示实验或证据。</p></div>
+            <div><span>03</span><strong>随时回到上次项目</strong><p>刷新或重新打开后自动恢复当前项目。</p></div>
+          </div>
+        </main>
+        {renderProjectCenter()}
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="rail">
@@ -1369,9 +1833,12 @@ export function App() {
             <div className="project-line"><span>{state?.project.stage ?? "G0"}</span><span>rev {state?.project.revision ?? "—"}</span><span>rule pack 2026.12.19.1</span></div>
             <div className="project-title-row">
               <h1>{state?.project.name ?? "Loading project"}</h1>
-              <select aria-label="切换项目" value={state?.project.id ?? ""} onChange={(event) => void switchProject(event.target.value)} disabled={busy}>
-                {(state?.projects ?? []).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-              </select>
+              {state?.project.isSample && <span className="sample-badge">示例模板</span>}
+              <button className="project-switcher" aria-label="打开项目中心" disabled={busy} onClick={() => {
+                setProjectPanel("list");
+                setProjectActionMessage(null);
+                setProjectCenterOpen(true);
+              }}><FolderKanban size={14} />切换项目<ChevronDown size={13} /></button>
             </div>
           </div>
           <div className="topbar-actions">
@@ -1414,7 +1881,7 @@ export function App() {
             <section className="canvas-panel panel">
               <div className="panel-heading"><div><Boxes size={17} /><span>Local impact map</span></div><small>{affectedIds.size ? `${affectedIds.size} affected` : "select a node"}</small></div>
               <div className="projection-tabs">
-                {["Player experience", "System edges", "Production deps", "Evidence coverage"].map((label, index) => <button key={label} className={index === 1 ? "active" : ""}>{label}</button>)}
+                {["Player experience", "System edges", "Production deps", "Evidence coverage"].map((label, index) => <button key={label} className={index === 1 ? "active" : ""} disabled={index !== 1} title={index === 1 ? "当前可用的局部系统关系投影" : "该投影尚未实现，暂不提供假切换"}>{label}</button>)}
               </div>
               <div className="impact-canvas">
                 <div className="graph-scale">
@@ -2395,6 +2862,7 @@ export function App() {
           </div>
         )}
       </main>
+      {renderProjectCenter()}
     </div>
   );
 }

@@ -34,9 +34,11 @@ try {
     });
     page.on("pageerror", (error) => errors.push(error.message));
 
-    await page.goto("http://127.0.0.1:4317", { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
-    await page.locator('select[aria-label="切换项目"]').selectOption("demo_pulse");
+    await page.goto("http://127.0.0.1:4317", { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "从你的项目开始。" }).waitFor();
+    await page.getByRole("button", { name: /浏览示例项目/ }).click();
+    await page.locator(".sample-projects summary").click();
+    await page.locator(".project-card.sample").filter({ hasText: "Pulse Gate" }).getByRole("button", { name: "打开示例" }).click();
     await page.getByRole("heading", { name: "Pulse Gate" }).waitFor();
     await page.locator(".prompt-box textarea").fill("试试单键节拍时机");
     await page.getByRole("button", { name: /发送/ }).click();

@@ -11,9 +11,17 @@ page.on("console", (message) => {
   if (message.type() === "error") errors.push(message.text());
 });
 page.on("pageerror", (error) => errors.push(error.message));
-await page.goto(url, { waitUntil: "networkidle" });
-await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
-await page.locator('select[aria-label="切换项目"]').selectOption("holdout_lantern_jug");
+await page.goto(url, { waitUntil: "domcontentloaded" });
+if ((await page.getByRole("heading", { name: "从你的项目开始。" }).count()) > 0) {
+  await page.getByRole("button", { name: /浏览示例项目/ }).click();
+} else if ((await page.getByRole("heading", { name: "Lantern Measure · Holdout" }).count()) === 0) {
+  await page.getByRole("button", { name: "打开项目中心" }).click();
+}
+if ((await page.locator(".project-modal").count()) > 0) {
+  const details = page.locator(".sample-projects");
+  if ((await details.getAttribute("open")) === null) await details.locator("summary").click();
+  await page.locator(".project-card.sample").filter({ hasText: "Lantern Measure" }).getByRole("button", { name: "打开示例" }).click();
+}
 await page.getByRole("heading", { name: "Lantern Measure · Holdout" }).waitFor();
 
 await page.locator(".prompt-box textarea").fill("把量水谜题换一个容量和目标都不同的版本");

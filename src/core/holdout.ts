@@ -6,7 +6,10 @@ export const HOLDOUT_PROJECT_ID = "holdout_lantern_jug";
 
 export function seedHoldout(database: FoundryDatabase, graph: GraphService, evidence: EvidenceService): void {
   if (graph.listProjects().some((project) => project.id === HOLDOUT_PROJECT_ID)) return;
-  graph.createProject("Lantern Measure · Holdout", HOLDOUT_PROJECT_ID);
+  graph.createProject("Lantern Measure · Holdout", HOLDOUT_PROJECT_ID, {
+    isSample: true,
+    description: "示例模板：双壶量水的规划谜题与 BFS 最短路径验证。"
+  });
   graph.applyPatch(
     HOLDOUT_PROJECT_ID,
     {

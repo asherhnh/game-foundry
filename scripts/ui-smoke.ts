@@ -10,7 +10,17 @@ page.on("console", (message) => {
   if (message.type() === "error") errors.push(message.text());
 });
 page.on("pageerror", (error) => errors.push(error.message));
-await page.goto(url, { waitUntil: "networkidle" });
+await page.goto(url, { waitUntil: "domcontentloaded" });
+if ((await page.getByRole("heading", { name: "Ember Ring" }).count()) === 0) {
+  if ((await page.getByRole("heading", { name: "从你的项目开始。" }).count()) > 0) {
+    await page.getByRole("button", { name: /浏览示例项目/ }).click();
+  } else {
+    await page.getByRole("button", { name: "打开项目中心" }).click();
+  }
+  const details = page.locator(".sample-projects");
+  if ((await details.getAttribute("open")) === null) await details.locator("summary").click();
+  await page.locator(".project-card.sample").filter({ hasText: "Ember Ring" }).getByRole("button", { name: "打开示例" }).click();
+}
 await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
 await page.locator(".prompt-box textarea").fill("把过热做得更紧张，让玩家在贪刀和主动释放之间判断");
 await page.getByRole("button", { name: /发送/ }).click();
@@ -101,7 +111,7 @@ const scriptedTrace = await page.evaluate(async () => {
 if (scriptedTrace.status !== "captured" || scriptedTrace.driverMode !== "scripted") {
   throw new Error(`Unexpected scripted trace result: ${JSON.stringify(scriptedTrace)}`);
 }
-await page.reload({ waitUntil: "networkidle" });
+await page.reload({ waitUntil: "domcontentloaded" });
 await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
 await page.locator(".nav-item").filter({ hasText: "Experiment Lab" }).click();
 await page.getByText("轨迹已校验", { exact: true }).waitFor();

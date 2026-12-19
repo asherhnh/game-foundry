@@ -142,7 +142,12 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
 
     const baseUrl = "http://127.0.0.1:4317";
-    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    if ((await page.getByRole("heading", { name: "Ember Ring" }).count()) === 0) {
+      await page.getByRole("button", { name: /浏览示例项目/ }).click();
+      await page.locator(".sample-projects summary").click();
+      await page.locator(".project-card.sample").filter({ hasText: "Ember Ring" }).getByRole("button", { name: "打开示例" }).click();
+    }
     await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
     await page.locator(".nav-item").filter({ hasText: "Iteration Lab" }).click();
     await page.getByRole("heading", { name: "Iteration Lab" }).waitFor();
