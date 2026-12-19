@@ -142,6 +142,7 @@ export function createFoundry(
   const grants = new GrantService(database);
   const broker = new CommandBroker(path.join(dataDir, "workspaces"));
   const sandbox = new WindowsAppContainerSandbox(rootDir);
+  const assets = new AssetIntakeService(database, graph);
   mkdirSync(path.join(dataDir, "workspaces"), { recursive: true });
   production = new ProductionService(
     database,
@@ -151,7 +152,8 @@ export function createFoundry(
     grants,
     godot,
     aiSettings,
-    options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings)
+    options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings),
+    assets
   );
   beta = new BetaService(database, graph, evidence, production, godot);
   const itch = new ItchAdapter();
@@ -164,7 +166,6 @@ export function createFoundry(
     options.releaseToolkit ?? new LocalReleaseToolkit(godot, itch)
   );
   online = new OnlineService(database, graph, evidence, release);
-  const assets = new AssetIntakeService(database, graph);
   const assetProvider = new ExternalAssetProvider(graph, assets);
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);

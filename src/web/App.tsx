@@ -3350,6 +3350,8 @@ export function App() {
             projectStage={state.project.stage}
             isSample={state.project.isSample}
             production={state.production}
+            assets={state.assets}
+            assetProvider={state.assetProvider}
             gates={state.gates}
             api={api}
             refresh={refresh}

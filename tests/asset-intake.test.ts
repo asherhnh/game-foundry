@@ -193,3 +193,60 @@ test("external AI asset provider adapter runs in a run directory and routes outp
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("accepted image and audio assets enter the immutable Godot build and are imported by independent verification", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-asset-build-"));
+  const runtime = createFoundry(root, { seed: false });
+  try {
+    const project = runtime.graph.createProject("AI 素材进入构建", undefined, { description: "验证清理后的二进制素材进入可玩构建" });
+    runtime.graph.applyPatch(project.id, {
+      id: "patch_asset_build",
+      baseRevision: 1,
+      title: "建立素材集成目标",
+      rationale: "验证已接受素材进入 Godot 构建。",
+      confidence: 0.8,
+      assumptions: [],
+      operations: [{ kind: "add_node", node: { id: "mechanic:asset", type: "mechanic", title: "素材集成", subtitle: "机制", data: { playerVerb: "装载", tension: "来源与质量", feedback: "画面与声音" } } }]
+    });
+    runtime.database.db.prepare("UPDATE projects SET stage = 'G3', updated_at = ? WHERE id = ?").run(new Date().toISOString(), project.id);
+    runtime.production.startAlpha(project.id);
+    const inbox = path.join(project.workspacePath!, "assets", "inbox");
+    mkdirSync(inbox, { recursive: true });
+    writeFileSync(path.join(inbox, "accepted-hero.png"), Buffer.concat([png16(), Buffer.from("junk")]));
+    const tone = new Int16Array(2400);
+    for (let index = 200; index < 2000; index += 1) tone[index] = Math.round(Math.sin((index - 200) * 0.08 + 0.4) * 10000);
+    writeFileSync(path.join(inbox, "accepted-hit.wav"), wav(tone));
+    const scanned = runtime.assets.scanInbox(project.id);
+    const image = scanned.candidates.find((item) => item.originalName === "accepted-hero.png")!;
+    const audio = scanned.candidates.find((item) => item.originalName === "accepted-hit.wav")!;
+    runtime.assets.decide(project.id, image.id, { decision: "accept", role: "玩家角色", source: "外部 AI 图像工具", license: "项目自有；已人工接受", aiGenerated: true });
+    runtime.assets.decide(project.id, audio.id, { decision: "accept", role: "命中音效", source: "外部 AI 音频工具", license: "项目自有；已人工接受", aiGenerated: true });
+    const state = await runtime.production.runWorkOrder(project.id, { goal: "把已接受角色图和命中音效装入 Alpha 构建" });
+    const order = state.workOrders[0];
+    assert.equal(order.status, "integrated");
+    const build = state.builds[0];
+    assert.ok(build);
+    const imageTarget = path.join(build.directory, "game", "assets", `${image.id}.png`);
+    const audioTarget = path.join(build.directory, "game", "assets", `${audio.id}.wav`);
+    assert.ok(existsSync(imageTarget));
+    assert.ok(existsSync(audioTarget));
+    assert.equal(readFileSync(imageTarget).equals(readFileSync(runtime.assets.cleanedFile(project.id, image.id)!)), true);
+    assert.equal(readFileSync(audioTarget).equals(readFileSync(runtime.assets.cleanedFile(project.id, audio.id)!)), true);
+    const mainGd = readFileSync(path.join(build.directory, "game", "main.gd"), "utf8");
+    assert.match(mainGd, new RegExp(`res://assets/${image.id}\\.png`));
+    assert.match(mainGd, new RegExp(`res://assets/${audio.id}\\.wav`));
+    const manifest = JSON.parse(readFileSync(path.join(build.directory, "MANIFEST.json"), "utf8")) as {
+      files: Array<{ path: string; bytes: number }>;
+      verifier: { verified: boolean; godot: { exitCode: number; assetImport: { exitCode: number } } };
+    };
+    assert.ok(manifest.files.some((file) => file.path === `game/assets/${image.id}.png` && file.bytes > 0));
+    assert.ok(manifest.files.some((file) => file.path === `game/assets/${audio.id}.wav` && file.bytes > 0));
+    assert.equal(manifest.verifier.verified, true);
+    assert.equal(manifest.verifier.godot.exitCode, 0);
+    assert.equal(manifest.verifier.godot.assetImport.exitCode, 0);
+    assert.equal(existsSync(path.join(project.workspacePath!, "production", "verification", build.id)), false);
+  } finally {
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

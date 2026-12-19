@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import path from "node:path";
 import {
   ConfigurableProductionWorkerGateway,
+  AcceptedWorkerAsset,
   ProductionWorkerGateway,
   ProductionWorkerOutput
 } from "../agent/production-worker.js";
@@ -16,6 +17,7 @@ import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { EvidenceService, stableHash } from "./evidence.js";
 import { GraphService } from "./graph.js";
 import type { ProductionGateContext } from "./rules.js";
+import { AssetIntakeService } from "./asset-intake.js";
 
 export type ProductionPlaceholder = {
   id: string;
@@ -239,7 +241,8 @@ export class ProductionService {
     private readonly grants: GrantService,
     private readonly godot: GodotAdapter,
     private readonly aiSettings: AISettingsService,
-    private readonly workerGateway: ProductionWorkerGateway = new ConfigurableProductionWorkerGateway(aiSettings)
+    private readonly workerGateway: ProductionWorkerGateway = new ConfigurableProductionWorkerGateway(aiSettings),
+    private readonly assets?: AssetIntakeService
   ) {}
 
   private alphaRow(projectId: string): AlphaRow | undefined {
@@ -434,12 +437,28 @@ export class ProductionService {
       outputDigest: null
     });
     try {
+      const acceptedAssets: AcceptedWorkerAsset[] = (this.assets?.list(projectId) ?? [])
+        .filter((asset) => asset.status === "accepted" && asset.cleanedPath && (asset.kind === "image" || asset.kind === "audio"))
+        .map((asset) => ({
+          id: asset.id,
+          role: asset.role,
+          kind: asset.kind as "image" | "audio",
+          resourcePath: `res://assets/${asset.id}.${asset.kind === "image" ? "png" : "wav"}`
+        }));
+      const acceptedById = new Map(acceptedAssets.map((asset) => [asset.id, asset]));
       const output = await this.workerGateway.generate({
         projectName: project.name,
         goal,
         allowedPaths,
         acceptance,
-        sliceContext: slice?.contract_json ?? "{}"
+        sliceContext: slice?.contract_json ?? "{}",
+        acceptedAssets
+      });
+      const requestedAssetIds = [...new Set(output.assetIds ?? [])];
+      const selectedAssets = requestedAssetIds.map((assetId) => {
+        const asset = acceptedById.get(assetId);
+        if (!asset) throw new Error(`Worker 引用了未接受或不存在的素材：${assetId}`);
+        return asset;
       });
       const paths = output.files.map((file) => normalizeWorkOrderPath(file.path, allowedPaths));
       if (new Set(paths).size !== paths.length) throw new Error("Worker 返回了重复文件路径。");
@@ -533,6 +552,7 @@ export class ProductionService {
           workerSummary: output.summary,
           placeholders: output.placeholders,
           storedFiles,
+          acceptedAssets: selectedAssets,
           workerDir,
           stateRevision: state.project.revision
         })
@@ -624,10 +644,11 @@ export class ProductionService {
     workerSummary: string;
     placeholders: ProductionWorkerOutput["placeholders"];
     storedFiles: StoredWorkerFile[];
+    acceptedAssets: AcceptedWorkerAsset[];
     workerDir: string;
     stateRevision: number;
   }): Promise<void> {
-    const { project, productionRoot, workOrderId, owner, jobId, storedFiles, workerDir } = input;
+    const { project, productionRoot, workOrderId, owner, jobId, storedFiles, acceptedAssets, workerDir } = input;
     const projectId = project.id;
     const alpha = this.getAlpha(projectId);
     if (!alpha) throw new Error("Alpha cycle is missing.");
@@ -666,7 +687,7 @@ export class ProductionService {
       resourceNamespace: integrationNamespace,
       target: `${integrationNamespace}*`,
       ttlMs: 5 * 60_000,
-      maxUses: storedFiles.length,
+      maxUses: storedFiles.length + acceptedAssets.length,
       stateRevision: input.stateRevision,
       approvedBy: "Director AI",
       approvalEvidence: `integrate-work-order:${workOrderId}`
@@ -686,7 +707,24 @@ export class ProductionService {
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(source, target);
     }
-    this.jobs.checkpoint(jobId, owner, { stage: "integrator_candidate", candidateDir, files: storedFiles });
+    for (const asset of acceptedAssets) {
+      const source = this.assets?.cleanedFile(projectId, asset.id);
+      if (!source || !existsSync(source)) throw new Error(`已接受素材文件缺失：${asset.id}`);
+      const extension = asset.kind === "image" ? "png" : "wav";
+      const target = assertInside(candidateDir, path.join(candidateDir, "game", "assets", `${asset.id}.${extension}`));
+      this.grants.authorize({
+        grantId: integrateGrant.id,
+        action: "git.write",
+        agentRunId: integratorRunId,
+        workOrderId,
+        target,
+        stateRevision: input.stateRevision,
+        artifactDigest: sha256File(source)
+      });
+      mkdirSync(path.dirname(target), { recursive: true });
+      cpSync(source, target);
+    }
+    this.jobs.checkpoint(jobId, owner, { stage: "integrator_candidate", candidateDir, files: storedFiles, acceptedAssets });
     const candidateManifest = buildManifest(candidateDir);
     const verifierRunId = `run_verifier_${randomUUID().slice(0, 8)}`;
     this.recordAgentRun({
@@ -704,7 +742,10 @@ export class ProductionService {
     const godot = this.godot.doctor();
     const verifierErrors: string[] = [];
     let godotResult: Record<string, unknown> = { skipped: true };
-    const expectedFiles = storedFiles.map((file) => file.path);
+    const expectedFiles = [
+      ...storedFiles.map((file) => file.path),
+      ...acceptedAssets.map((asset) => `game/assets/${asset.id}.${asset.kind === "image" ? "png" : "wav"}`)
+    ];
     for (const expected of expectedFiles) {
       if (!candidateManifest.files.some((file) => file.path === expected)) verifierErrors.push(`候选构建缺少交付文件：${expected}`);
     }
@@ -712,7 +753,12 @@ export class ProductionService {
     if (!godot.available || !godot.path) {
       verifierErrors.push("Godot 4 不可用，独立 Verifier 不能放行生产构建。");
     } else if (verifierErrors.length === 0) {
-      const gameDir = path.join(candidateDir, "game");
+      const candidateGameDir = path.join(candidateDir, "game");
+      const verificationRoot = path.join(productionRoot, "verification", buildId);
+      const gameDir = path.join(verificationRoot, "game");
+      rmSync(verificationRoot, { recursive: true, force: true });
+      mkdirSync(verificationRoot, { recursive: true });
+      cpSync(candidateGameDir, gameDir, { recursive: true });
       const broker = new CommandBroker(productionRoot);
       const verifierGrant = this.grants.mint({
         projectId,
@@ -732,21 +778,33 @@ export class ProductionService {
         action: "tests.run",
         agentRunId: verifierRunId,
         workOrderId,
-        target: gameDir,
+        target: candidateGameDir,
         stateRevision: input.stateRevision,
         artifactDigest: candidateManifest.treeSha256
       });
       try {
+        let importRun: Awaited<ReturnType<CommandBroker["run"]>> | null = null;
+        if (acceptedAssets.length > 0) {
+          importRun = await broker.run({
+            command: godot.path,
+            args: ["--headless", "--path", gameDir, "--editor", "--quit"],
+            cwd: verificationRoot,
+            allowedCommands: [godot.path],
+            envAllowlist: ["PATH", "SystemRoot", "WINDIR", "PATHEXT", "APPDATA", "LOCALAPPDATA"],
+            timeoutMs: 60_000,
+            maxOutputBytes: 500_000
+          });
+        }
         const run = await broker.run({
           command: godot.path,
           args: ["--headless", "--path", gameDir, "--quit-after", "3"],
-          cwd: candidateDir,
+          cwd: verificationRoot,
           allowedCommands: [godot.path],
           envAllowlist: ["PATH", "SystemRoot", "WINDIR", "PATHEXT", "APPDATA", "LOCALAPPDATA"],
           timeoutMs: 30_000,
           maxOutputBytes: 500_000
         });
-        const combined = `${run.stdout}\n${run.stderr}`;
+        const combined = `${importRun?.stdout ?? ""}\n${importRun?.stderr ?? ""}\n${run.stdout}\n${run.stderr}`;
         godotResult = {
           skipped: false,
           exitCode: run.exitCode,
@@ -754,13 +812,20 @@ export class ProductionService {
           durationMs: run.durationMs,
           stdout: run.stdout.slice(-4000),
           stderr: run.stderr.slice(-4000),
-          command: [godot.path, "--headless", "--path", gameDir, "--quit-after", "3"]
+          command: [godot.path, "--headless", "--path", gameDir, "--quit-after", "3"],
+          assetImport: importRun
+            ? { exitCode: importRun.exitCode, timedOut: importRun.timedOut, durationMs: importRun.durationMs, stdout: importRun.stdout.slice(-2000), stderr: importRun.stderr.slice(-2000) }
+            : { skipped: true, reason: "No accepted binary assets selected." }
         };
+        if (importRun?.timedOut) verifierErrors.push("Godot 素材导入超时。");
+        if (importRun && importRun.exitCode !== 0) verifierErrors.push(`Godot 素材导入退出码 ${importRun.exitCode}。`);
         if (run.timedOut) verifierErrors.push("Godot 无头验证超时。");
         if (run.exitCode !== 0) verifierErrors.push(`Godot 无头验证退出码 ${run.exitCode}。`);
         if (/SCRIPT ERROR|Parse Error|Failed to load script/i.test(combined)) verifierErrors.push("Godot 报告脚本解析或运行错误。");
       } catch (error) {
         verifierErrors.push(`Godot 无头验证无法运行：${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        rmSync(verificationRoot, { recursive: true, force: true });
       }
     }
     const verified = verifierErrors.length === 0;

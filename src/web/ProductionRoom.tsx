@@ -13,6 +13,7 @@ import {
   Sparkles,
   TerminalSquare
 } from "lucide-react";
+import { AssetIntakePanel, type AssetCandidate, type AssetProviderDoctor } from "./AssetIntakePanel";
 
 export type ProductionPlaceholder = {
   id: string;
@@ -84,6 +85,8 @@ type Props = {
   projectStage: string;
   isSample: boolean;
   production: ProductionState;
+  assets: AssetCandidate[];
+  assetProvider: AssetProviderDoctor;
   gates: Gate[];
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
   refresh: (projectId?: string | null) => Promise<void>;
@@ -105,6 +108,8 @@ export function ProductionRoom({
   projectStage,
   isSample,
   production,
+  assets,
+  assetProvider,
   gates,
   api,
   refresh,
@@ -184,6 +189,23 @@ export function ProductionRoom({
     );
   }
 
+  async function scanAssets() {
+    await run("/api/assets/scan", { method: "POST", body: JSON.stringify({ projectId }) }, "素材收件箱已扫描：技术校验与清理结果已更新。");
+  }
+
+  async function generateAssets(input: { prompt: string; kind: "image" | "audio"; count: number }) {
+    await run("/api/assets/generate", { method: "POST", body: JSON.stringify({ projectId, ...input }) }, "Provider 已返回候选并送入技术筛选；接受后可在后续 WorkOrder 引用。");
+  }
+
+  async function decideAsset(
+    candidateId: string,
+    decision:
+      | { decision: "accept"; role: string; source: string; license: string; aiGenerated: boolean }
+      | { decision: "reject"; reason: string }
+  ) {
+    await run("/api/assets/decide", { method: "POST", body: JSON.stringify({ projectId, candidateId, ...decision }) }, decision.decision === "accept" ? "候选已接受；后续 Worker 可通过清单引用它。" : "候选已拒绝并保留理由。");
+  }
+
   return (
     <div className="wide-view production-view">
       <section className="panel production-shell">
@@ -235,6 +257,8 @@ export function ProductionRoom({
                 <div><small>允许写入范围固定为 game/；每行一个目标会启动最多 3 路并行 Worker，但 Integrator/Verifier 仍严格串行。失败、越界或 Godot 脚本错误不会进入主构建。</small><button className="production-primary" disabled={working || !goal.trim()} onClick={() => void runWorkOrder()}><Play size={15} />{working ? "Worker → Integrator → Verifier 运行中…" : goalCount > 1 ? `并发生成 ${goalCount} 个 WorkOrders 并串行合入` : "生成并执行 WorkOrder"}</button></div>
               </section>
             )}
+
+            {!frozen && <AssetIntakePanel projectId={projectId} assets={assets} provider={assetProvider} working={working} onScan={() => void scanAssets()} onGenerate={(input) => void generateAssets(input)} onDecide={(candidateId, decision) => void decideAsset(candidateId, decision)} />}
 
             <div className="production-two-columns">
               <section className="production-section">
