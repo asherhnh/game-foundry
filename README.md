@@ -11,9 +11,9 @@
 
 ### 项目定位
 
-Game Foundry 不是通用图数据库、文档系统或聊天壳。它只解决一件事：
+Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部品类证据、人的立项决定和后续制作变成同一条可审计链：
 
-**把一句游戏设计变更，变成隔离推演、真实 Godot 可玩证据、受控玩家实验、明确取舍、可解释门禁和可安全回退的主线修订。**
+**R0 行业与品类调研 → G0 人工立项 → 设计变更 → 隔离推演 → 真实 Godot 证据 → 受控玩家实验 → 可解释门禁与安全回退。**
 
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
@@ -54,6 +54,17 @@ outputs\启动 Game Foundry.exe
 - 后续生成的 Godot 微原型与设计产物写入当前项目目录的 `labs/` 等子目录；归档或永久删除只清理平台数据，不会替你删除工作目录里的源码与素材。
 - 三个内置示例使用 `.foundry/sample-workspaces/` 下的隔离目录，避免示例实验污染你的正式项目。
 
+### R0 行业与品类调研 + G0 立项门
+
+- 新建用户项目从 **R0 / Research Room** 开始，不再直接跳进玩法编辑。
+- AI 从 Steam 美国区公共商店接口抓取品类顶部样本，保存名称、价格、上线日期、类型、单人/多人标签、Steam 用户推荐数和原始来源 URL。
+- 每份来源快照有 SHA-256；外部事实与 AI 推断分开显示，并保留最强反证与下一步最便宜的验证。
+- 有效比较样本少于 3 个时保持“证据不足”，不能由人强推；快照 30 天后自动过期，重新调研会让旧批准和旧 G0 确认失效。
+- 人只做一个决定：带反证推进到 G0、先写清范围限制再立项，或停止这个方向。
+- 调研通过后，Director 读取同一份调研记忆并补齐宪章、玩家承诺、体验支柱、核心循环；人再确认一次当前 G0 草案。
+- G0 确认绑定宪章核心内容的摘要。后续改了支柱或承诺，旧确认自动失效；机制层普通迭代不会误伤它。
+- 当前真实连接器覆盖 Steam 商店元数据，不代表销量、利润或完整行业报告；它用于发现可比样本与反证，不伪造市场规模。
+
 也可以手动运行：
 
 ```powershell
@@ -75,21 +86,24 @@ pnpm run dev:server
 
 ### 标准迭代闭环
 
-1. **Director Studio**：输入一个机制或体验方向，读取推荐、最强反证、替代方案、实时规则与迭代记忆。
-2. **Sketch / Iteration Lab**：发散想法先放 Sketch；明确采用后成为隔离场景，不修改主线。
-3. **机制搜索**：只扫描插件声明的有界候选空间，先淘汰退化、支配、静态、不可操作或过宽方案。
-4. **配对锦标赛**：2–3 个幸存者进入隔离场景；使用盲码、平衡顺序、固定练习局和计划玩家。
-5. **纯玩家入口**：受限期票只允许打开当前 trial，不泄露候选名、信号、推荐或历史。
-6. **真实 Godot 采集**：轨迹绑定 session、实验、修订、引擎、构建摘要与原始 SHA-256；脚本自检不能冒充真人。
-7. **一次信号判断**：关闭 Godot 后，人只确认或改判信号一次；样本不足或结果不稳定不制造 DecisionCard。
-8. **DecisionCard**：重复稳定分歧才需要人选择；选中项保持开放，败者场景与实验放弃，主线仍不变。
-9. **明确提升**：CAS 校验、实验判定、技术／玩家证据、场景状态、快照与审计原子提交。
-10. **证据与回退**：G1 检查真实覆盖；方向错误时回退生成新修订，旧证据按依赖失效，历史不删除。
+1. **R0 Research Room**：抓取并评估品类样本；人选择推进、缩范围或停止。
+2. **G0 立项确认**：Director 把调研与反证写进宪章结构；人确认当前立项依据。
+3. **Director Studio**：输入一个机制或体验方向，读取推荐、最强反证、替代方案、实时规则与迭代记忆。
+4. **Sketch / Iteration Lab**：发散想法先放 Sketch；明确采用后成为隔离场景，不修改主线。
+5. **机制搜索**：只扫描插件声明的有界候选空间，先淘汰退化、支配、静态、不可操作或过宽方案。
+6. **配对锦标赛**：2–3 个幸存者进入隔离场景；使用盲码、平衡顺序、固定练习局和计划玩家。
+7. **纯玩家入口**：受限期票只允许打开当前 trial，不泄露候选名、信号、推荐或历史。
+8. **真实 Godot 采集**：轨迹绑定 session、实验、修订、引擎、构建摘要与原始 SHA-256；脚本自检不能冒充真人。
+9. **一次信号判断**：关闭 Godot 后，人只确认或改判信号一次；样本不足或结果不稳定不制造 DecisionCard。
+10. **DecisionCard**：重复稳定分歧才需要人选择；选中项保持开放，败者场景与实验放弃，主线仍不变。
+11. **明确提升**：CAS 校验、实验判定、技术／玩家证据、场景状态、快照与审计原子提交。
+12. **证据与回退**：G1 检查真实覆盖；方向错误时回退生成新修订，旧证据按依赖失效，历史不删除。
 
 ### 已实现的核心能力
 
 #### 设计意图与规则
 
+- R0 研究快照、可核对事实、AI 推断、人工调研决定与 G0 确认形成独立于图编辑的硬门禁。
 - 12 类强类型节点与 8 种关系：宪章、玩家承诺、支柱、核心循环、机制、系统、约束、假设、实验、证据、决定、产物。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
@@ -157,7 +171,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 50 项自动测试
+pnpm test                 # 当前 54 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -166,16 +180,18 @@ pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
 pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
 pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档、恢复、确认删除
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
+pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
+- 已完整打通 R0 调研 → 人工决策 → G0 人工确认 → G1 核心迭代；G3–G6 的正式生产、Beta/RC、发布和线上运营仍待实现。
 - 已检测到本地 Godot 4.7.2，版本匹配。
 - 缺少匹配的 Windows 导出模板，Windows 导出保持阻塞。
 - 缺少 Butler、itch 项目和凭据，公开发布保持阻塞。
@@ -249,6 +265,17 @@ pnpm run dev:server
 - Generated Godot micro-prototypes and design artifacts go under the current project workspace (for example `labs/`). Archiving or permanently deleting a project removes platform records only; it never deletes your source files or assets.
 - Built-in samples use isolated directories under `.foundry/sample-workspaces/`.
 
+### R0 research and G0 charter gate
+
+- New user projects start in **R0 / Research Room**, not directly in gameplay editing.
+- The Research Agent captures top comparable games from Steam's public US storefront API: price, release date, genres, single/multiplayer tags, Steam recommendation totals and original source URLs.
+- Every source snapshot carries a SHA-256 digest. External facts and AI inferences are shown separately with the strongest counterargument and cheapest next validation.
+- Fewer than 3 valid comparables stays **insufficient evidence** and cannot be forced through. Snapshots expire after 30 days; re-running invalidates prior approvals and G0 confirmations.
+- The human makes one research decision: proceed with the counterargument, narrow scope with a written limit, or stop.
+- After research approval, Director receives the research memory; the human then confirms the current G0 charter, promise, pillars and core loop.
+- G0 confirmation is bound to a digest of the charter-level nodes. Changing pillars or promises invalidates the confirmation; ordinary mechanic iteration does not.
+- This connector covers Steam storefront metadata, not sales, profit or a full industry report. It is evidence for comparable discovery and falsification, not fabricated market sizing.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -279,11 +306,12 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`Director proposal → isolated scenario/search → paired blind tournament → pure player entry → real Godot trace → one human signal judgment → DecisionCard → explicit promotion → Evidence/G1 → rollback when wrong`
+`R0 cited research → human research decision → G0 human charter confirmation → Director proposal → isolated scenario/search → paired blind tournament → pure player entry → real Godot trace → one human signal judgment → DecisionCard → explicit promotion → Evidence/G1 → rollback when wrong`
 
 ### Key guarantees
 
 - Typed 12-node intent graph; deterministic hard/warning/advisory rules.
+- R0 source snapshots, fact/inference separation, expiry, human decision and G0 confirmation are enforced as hard gate conditions.
 - Iteration memory in chat and automatic trace review; rejected/rolled-back candidates are not silently re-proposed.
 - Candidate and proposal signatures; `memoryConflict` on same-context retries.
 - SQLite CAS, immutable revision snapshots, nested savepoints and atomic promote/outcome/tournament operations.
@@ -302,16 +330,18 @@ pnpm test
 pnpm build
 pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
+pnpm run smoke:research-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 50 passing tests. Four isolated browser smokes cover project lifecycle, environment settings/workspace configuration, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 54 passing tests. Five isolated browser smokes cover project lifecycle, environment settings/workspace configuration, R0/G0 research-to-charter confirmation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
+- R0 research → human decision → G0 confirmation → G1 core iteration is integrated. G3–G6 production, Beta/RC, release and live operations remain to be built.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.

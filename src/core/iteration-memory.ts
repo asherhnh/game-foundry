@@ -4,6 +4,7 @@ import { dependencyDigestForState, EvidenceService } from "./evidence.js";
 import { ExperimentService } from "./experiment.js";
 import { GraphState } from "./graph.js";
 import { MechanismSearchService } from "./mechanism-search.js";
+import { ResearchService } from "./research.js";
 import { evaluateGates } from "./rules.js";
 
 type RollbackRow = {
@@ -18,7 +19,8 @@ export class IterationMemoryService {
     private readonly database: FoundryDatabase,
     private readonly evidence: EvidenceService,
     private readonly experiments: ExperimentService,
-    private readonly search: MechanismSearchService
+    private readonly search: MechanismSearchService,
+    private readonly research?: ResearchService
   ) {}
 
   snapshot(projectId: string, state: GraphState): DirectorMemory {
@@ -101,7 +103,8 @@ export class IterationMemoryService {
       state.nodes,
       state.edges,
       freshnessList,
-      state.project.revision
+      state.project.revision,
+      this.research?.gateContext(projectId)
     )
       .filter((gate) => gate.status !== "passed")
       .flatMap((gate) =>
@@ -121,7 +124,8 @@ export class IterationMemoryService {
       experiments,
       rejectedCandidates,
       rollbacks,
-      gateBlockers
+      gateBlockers,
+      research: this.research?.directorContext(projectId) ?? null
     };
   }
 }

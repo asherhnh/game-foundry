@@ -25,12 +25,14 @@ import { ExperimentService } from "./experiment.js";
 import { MicroLabService } from "./micro-lab-service.js";
 import { PulseLabService } from "./pulse-lab-service.js";
 import { PULSE_PROJECT_ID, seedPulse } from "./pulse-demo.js";
+import { ResearchConnector, ResearchService } from "./research.js";
 
 export type FoundryRuntime = {
   rootDir: string;
   dataDir: string;
   database: FoundryDatabase;
   graph: GraphService;
+  research: ResearchService;
   evidence: EvidenceService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
@@ -55,12 +57,21 @@ export type FoundryRuntime = {
   pulseProjectId: string;
 };
 
-export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean; dbPath?: string } = {}): FoundryRuntime {
+export function createFoundry(
+  rootDir = process.cwd(),
+  options: {
+    seed?: boolean;
+    dbPath?: string;
+    researchConnector?: ResearchConnector;
+    researchClock?: () => Date;
+  } = {}
+): FoundryRuntime {
   const dataDir = path.join(rootDir, ".foundry");
   mkdirSync(dataDir, { recursive: true });
   const database = new FoundryDatabase(options.dbPath ?? path.join(dataDir, "foundry.db"));
   const graph = new GraphService(database, rootDir);
-  const evidence = new EvidenceService(database, graph);
+  const research = new ResearchService(database, graph, options.researchConnector, options.researchClock);
+  const evidence = new EvidenceService(database, graph, (projectId) => research.gateContext(projectId));
   const iterations = new IterationService(database, graph, evidence);
   const catalog = createDefaultGameMechanismCatalog();
   const mechanisms = catalog.mechanisms();
@@ -90,7 +101,7 @@ export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean
     mechanisms,
     mechanismSearch
   );
-  const iterationMemory = new IterationMemoryService(database, evidence, experiments, mechanismSearch);
+  const iterationMemory = new IterationMemoryService(database, evidence, experiments, mechanismSearch, research);
   experiments.setMemoryProvider((projectId, state) => iterationMemory.snapshot(projectId, state));
   const jobs = new JobQueue(database);
   const outbox = new Outbox(database);
@@ -109,6 +120,7 @@ export function createFoundry(rootDir = process.cwd(), options: { seed?: boolean
     dataDir,
     database,
     graph,
+    research,
     evidence,
     iterations,
     iterationMemory,

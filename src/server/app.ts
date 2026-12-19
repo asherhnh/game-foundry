@@ -431,7 +431,8 @@ async function handleApi(
       designHealth,
       simulation,
       doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() },
-      aiSettings: runtime.aiSettings.publicSettings()
+      aiSettings: runtime.aiSettings.publicSettings(),
+      research: runtime.research.stateFor(projectId)
     });
     return;
   }
@@ -451,6 +452,40 @@ async function handleApi(
     const body = await readJson<{ trialId?: string; projectId?: string }>(request);
     if (!body.trialId || !body.projectId) throw new Error("trialId and projectId are required.");
     sendJson(response, 200, runtime.tournaments.playerLaunch(body.trialId, body.projectId));
+    return;
+  }
+
+  if (url.pathname === "/api/research/run" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; idea?: string; query?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const research = await runtime.research.run(targetProject, {
+      idea: body.idea,
+      query: body.query
+    });
+    sendJson(response, 200, { research, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/research/decision" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      briefId?: string;
+      decision?: "proceed" | "narrow" | "stop";
+      note?: string;
+    }>(request);
+    if (!body.briefId || !body.decision) throw new Error("briefId and decision are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const research = runtime.research.decide(targetProject, body.briefId, body.decision, body.note ?? "");
+    sendJson(response, 200, { research, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/research/confirm-g0" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; briefId?: string; note?: string }>(request);
+    if (!body.briefId) throw new Error("briefId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const research = runtime.research.confirmG0(targetProject, body.briefId, body.note ?? "");
+    sendJson(response, 200, { research, gates: runtime.evidence.gates(targetProject) });
     return;
   }
 

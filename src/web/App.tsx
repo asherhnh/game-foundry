@@ -5,6 +5,7 @@ import {
   Activity,
   Archive,
   ArrowRight,
+  BookOpen,
   Bot,
   Boxes,
   Check,
@@ -19,6 +20,7 @@ import {
   FlaskConical,
   FolderKanban,
   FolderOpen,
+  ExternalLink,
   GitBranch,
   Hammer,
   MessageSquareText,
@@ -28,6 +30,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Search,
   Send,
   Settings2,
   ShieldCheck,
@@ -39,7 +42,7 @@ import {
   X
 } from "lucide-react";
 
-type View = "studio" | "iterations" | "experiments" | "production" | "evidence" | "release" | "settings";
+type View = "research" | "studio" | "iterations" | "experiments" | "production" | "evidence" | "release" | "settings";
 type Finding = {
   code: string;
   severity: "hard" | "warning" | "advisory";
@@ -433,6 +436,72 @@ type AISettingsPublic = {
   codex: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
   claudeCode: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
 };
+type ResearchFinding = {
+  id: string;
+  category: "market_pattern" | "opportunity" | "risk" | "positioning" | "scope";
+  statement: string;
+  basis: "fact" | "inference";
+  confidence: number;
+  sourceIds: string[];
+};
+type ResearchSource = {
+  id: string;
+  title: string;
+  url: string;
+  publisher: string;
+  sourceType: string;
+  fetchedAt: string;
+  contentSha256: string;
+  excerpt: string;
+};
+type ResearchComparable = {
+  appId: string;
+  title: string;
+  url: string;
+  sourceId: string;
+  developers: string[];
+  publishers: string[];
+  releaseDate: string | null;
+  comingSoon: boolean;
+  isFree: boolean;
+  priceUsd: number | null;
+  discountPercent: number;
+  genres: string[];
+  categories: string[];
+  recommendationsTotal: number | null;
+  shortDescription: string;
+};
+type ResearchBrief = {
+  id: string;
+  projectId: string;
+  idea: string;
+  query: string;
+  status: "ready" | "insufficient" | "approved" | "narrowed" | "stopped" | "superseded";
+  recommendation: "proceed" | "narrow" | "insufficient";
+  recommendationLabel: string;
+  recommendationReason: string;
+  strongestCounterargument: string;
+  nextValidation: string;
+  sources: ResearchSource[];
+  comparables: ResearchComparable[];
+  findings: ResearchFinding[];
+  decision: "proceed" | "narrow" | "stop" | null;
+  decisionNote: string;
+  decidedAt: string | null;
+  createdAt: string;
+  validUntil: string;
+  stale: boolean;
+};
+type ResearchState = {
+  tracked: boolean;
+  brief: ResearchBrief | null;
+  historyCount: number;
+  researchApproved: boolean;
+  g0ApprovalFresh: boolean;
+  requiredNodeTypes: string[];
+  missingNodeTypes: string[];
+  canConfirmG0: boolean;
+};
 type StatePayload = {
   project: ProjectSummary;
   projects: ProjectSummary[];
@@ -464,6 +533,7 @@ type StatePayload = {
   simulation: SimulationReport | null;
   doctor: { godot: Doctor; itch: Doctor };
   aiSettings: AISettingsPublic;
+  research: ResearchState;
 };
 type Proposal = {
   mode: string;
@@ -477,6 +547,8 @@ type Proposal = {
     rejectedCandidates: number;
     rollbacks: number;
     gateBlockers: number;
+    researchSources?: number;
+    researchBriefId?: string | null;
     latestLesson: string | null;
   };
   memoryConflict?: {
@@ -496,6 +568,7 @@ type Proposal = {
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string };
 
 const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }> = [
+  { id: "research", label: "Research Room", note: "行业与品类调研", icon: Search },
   { id: "studio", label: "Director Studio", note: "共创与校验", icon: Compass },
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
@@ -554,6 +627,29 @@ function providerLabel(provider: AISettingsPublic["provider"]): string {
   return "本地确定性 Director";
 }
 
+function defaultViewForProject(project: ProjectSummary): View {
+  return project.stage === "R0" || project.stage === "STOPPED" ? "research" : "studio";
+}
+
+function researchStatusText(research: ResearchState): string {
+  if (!research.tracked) return "示例只读";
+  if (!research.brief) return "R0 待调研";
+  if (research.g0ApprovalFresh) return "G0 已确认";
+  if (research.brief.stale && research.researchApproved) return "调研已过期";
+  if (research.brief.status === "stopped") return "已停止";
+  if (research.brief.status === "approved" || research.brief.status === "narrowed") return "调研已通过 · 待确认 G0";
+  if (research.brief.status === "insufficient") return "证据不足";
+  return "等待人的决定";
+}
+
+function findingCategoryLabel(category: ResearchFinding["category"]): string {
+  if (category === "market_pattern") return "品类样本";
+  if (category === "opportunity") return "机会";
+  if (category === "risk") return "风险";
+  if (category === "positioning") return "定位 / 价格";
+  return "范围";
+}
+
 export function App() {
   const [view, setView] = useState<View>("studio");
   const [state, setState] = useState<StatePayload | null>(null);
@@ -583,6 +679,10 @@ export function App() {
   const [workspaceDraft, setWorkspaceDraft] = useState("");
   const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [researchIdea, setResearchIdea] = useState("");
+  const [researchQuery, setResearchQuery] = useState("");
+  const [researchNote, setResearchNote] = useState("");
+  const [researchMessage, setResearchMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -680,7 +780,7 @@ export function App() {
       setProjectPanel("list");
       setEditingProjectId(null);
       setDeleteTargetId(null);
-      setView("studio");
+      setView(defaultViewForProject(next.project));
       setMessages([
         {
           id: `switch-${Date.now()}`,
@@ -714,7 +814,7 @@ export function App() {
     setProjectActionMessage(null);
     setProjectCenterOpen(false);
     setProjectPanel("list");
-    setView("studio");
+    setView(defaultViewForProject(project));
     setMessages([
       {
         id: `created-${Date.now()}`,
@@ -952,6 +1052,91 @@ export function App() {
     }
   }
 
+  async function runResearch() {
+    if (!state || busy || state.project.isSample) return;
+    const idea = researchIdea.trim() || state.project.description || state.project.name;
+    setBusy(true);
+    setError(null);
+    setResearchMessage(null);
+    try {
+      await api("/api/research/run", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: state.project.id,
+          idea,
+          query: researchQuery.trim() || undefined
+        })
+      });
+      await refresh(state.project.id);
+      setResearchMessage("调研快照已生成：先看事实、推断和最强反证，再做一个立项决定。");
+    } catch (researchError) {
+      setError(researchError instanceof Error ? researchError.message : String(researchError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideResearch(decision: "proceed" | "narrow" | "stop") {
+    const brief = state?.research.brief;
+    if (!brief || busy) return;
+    if (decision === "narrow" && !researchNote.trim()) {
+      setError("选择“先缩范围”时，请写清一条范围限制。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setResearchMessage(null);
+    try {
+      await api("/api/research/decision", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: state.project.id,
+          briefId: brief.id,
+          decision,
+          note: researchNote.trim()
+        })
+      });
+      await refresh(state.project.id);
+      setResearchMessage(
+        decision === "proceed"
+          ? "R0 调研已通过，项目进入 G0。下一步让 Director 把差异点与反证写进宪章。"
+          : decision === "narrow"
+            ? "已记录缩范围决策，项目进入 G0；范围限制会进入 Director 记忆。"
+            : "已记录停止决策。调研历史保留，但 R0 门保持阻塞。"
+      );
+      if (decision === "proceed" || decision === "narrow") setView("studio");
+    } catch (decisionError) {
+      setError(decisionError instanceof Error ? decisionError.message : String(decisionError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmG0Charter() {
+    const brief = state?.research.brief;
+    if (!brief || busy) return;
+    setBusy(true);
+    setError(null);
+    setResearchMessage(null);
+    try {
+      await api("/api/research/confirm-g0", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: state.project.id,
+          briefId: brief.id,
+          note: researchNote.trim()
+        })
+      });
+      await refresh(state.project.id);
+      setResearchMessage("G0 已由人确认，项目进入 G1。宪章核心内容若再改变，需要重新确认。");
+      setView("studio");
+    } catch (confirmError) {
+      setError(confirmError instanceof Error ? confirmError.message : String(confirmError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   useEffect(() => {
     let active = true;
     let heartbeatTimer: number | null = null;
@@ -1010,6 +1195,7 @@ export function App() {
           });
           if (active) {
             setState(next);
+            setView(defaultViewForProject(next.project));
             setMessages([
               {
                 id: `boot-${Date.now()}`,
@@ -1035,6 +1221,14 @@ export function App() {
       if (closeWorkbench) window.removeEventListener("pagehide", closeWorkbench);
     };
   }, []);
+
+  useEffect(() => {
+    if (!state) return;
+    setResearchIdea(state.project.description ? `${state.project.name}：${state.project.description}` : state.project.name);
+    setResearchQuery("");
+    setResearchNote("");
+    setResearchMessage(null);
+  }, [state?.project.id]);
 
   useEffect(() => {
     const scroller = messagesRef.current;
@@ -1723,6 +1917,7 @@ export function App() {
   }
 
   const g1 = state?.gates.find((gate) => gate.gate === "G1");
+  const activeGate = state?.gates.find((gate) => gate.gate === state.project.stage);
   const selectedScenario =
     state?.scenarios.find((scenario) => scenario.id === selectedScenarioId) ??
     state?.scenarios[0] ??
@@ -1999,12 +2194,187 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <div className="stage-status"><CircleDot size={14} /> {g1?.status === "blocked" ? "G1 blocked" : g1?.status ?? "loading"}</div>
+            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
             <button className="icon-button" onClick={() => void refresh()} aria-label="刷新"><RotateCcw size={17} /></button>
           </div>
         </header>
 
         {error && <div className="error-banner"><CircleAlert size={16} /> {error}<button onClick={() => setError(null)}><X size={15} /></button></div>}
+
+        {view === "research" && (
+          <div className="wide-view research-view">
+            <section className="panel research-panel">
+              <div className="research-head">
+                <div>
+                  <small>R0 · INDUSTRY &amp; CATEGORY RESEARCH</small>
+                  <h2>Research Room</h2>
+                  <p>先抓取真实品类样本，再把机会、风险和最强反证变成一次立项决定。这里不为凑报告而写市场材料。</p>
+                </div>
+                <span className={`research-status ${state.research.g0ApprovalFresh ? "passed" : state.research.researchApproved ? "needs-decision" : "blocked"}`}>
+                  {researchStatusText(state.research)}
+                </span>
+              </div>
+
+              {!state.research.tracked ? (
+                <div className="research-readonly">
+                  <BookOpen size={22} />
+                  <div><strong>示例项目只读</strong><p>以它新建自己的项目后，Research Room 才会抓取外部来源并保存调研快照。</p></div>
+                </div>
+              ) : (
+                <>
+                  <div className="research-launch-card">
+                    <div className="research-launch-copy">
+                      <small>AI RESEARCH CONNECTOR · STEAM US STOREFRONT</small>
+                      <h3>先回答：这个品类现在是什么样子，值不值得为它立项？</h3>
+                      <p>系统会抓取同检索词下的头部游戏，保存原始元数据与 SHA-256，再把可核对事实和 AI 推断分开。商店搜索不是市场规模，更不是销量预测。</p>
+                    </div>
+                    <div className="research-input-grid">
+                      <label>
+                        <span>一句话项目想法</span>
+                        <textarea rows={2} value={researchIdea} onChange={(event) => setResearchIdea(event.target.value)} placeholder="例如：单人动作 roguelike，用短局验证风险判断" />
+                      </label>
+                      <label>
+                        <span>Steam 品类检索词（可选）</span>
+                        <input value={researchQuery} onChange={(event) => setResearchQuery(event.target.value)} placeholder="留空自动提取；也可填 roguelike / puzzle / farming sim" />
+                      </label>
+                    </div>
+                    <div className="research-launch-actions">
+                      <button className="research-run" disabled={busy || !researchIdea.trim()} onClick={() => void runResearch()}>
+                        <Search size={15} />{busy ? "正在抓取并分析公开来源…" : state.research.brief ? "重新运行品类调研" : "运行 AI 品类调研"}
+                      </button>
+                      <small>最低门槛：至少 3 个有效比较样本；快照 30 天后自动过期。</small>
+                    </div>
+                  </div>
+
+                  {researchMessage && <div className="research-message"><Check size={15} />{researchMessage}</div>}
+
+                  {state.research.brief && (() => {
+                    const brief = state.research.brief;
+                    const facts = brief.findings.filter((finding) => finding.basis === "fact");
+                    const inferences = brief.findings.filter((finding) => finding.basis === "inference");
+                    return (
+                      <div className="research-results">
+                        {brief.stale && (
+                          <div className="research-stale"><CircleAlert size={16} /><span>该快照已超过 30 天，旧市场信息不能继续放行 G0。请重新运行调研。</span></div>
+                        )}
+
+                        <article className={`research-decision-card recommendation-${brief.recommendation}`}>
+                          <div className="research-decision-top">
+                            <div>
+                              <small>AI 推荐 · {brief.recommendationLabel}</small>
+                              <h3>{brief.idea}</h3>
+                              <p><b>检索词：</b>{brief.query} · <b>有效比较：</b>{brief.comparables.length} 款 · <b>来源快照：</b>{brief.sources.length} 份</p>
+                            </div>
+                            <span>{brief.decision === "proceed" ? "已决定推进" : brief.decision === "narrow" ? "已决定缩范围" : brief.decision === "stop" ? "已决定停止" : "等待你的决定"}</span>
+                          </div>
+                          <p className="research-reason">{brief.recommendationReason}</p>
+                          <div className="research-counter-grid">
+                            <div><small>最强反证</small><p>{brief.strongestCounterargument}</p></div>
+                            <div><small>下一步最便宜的验证</small><p>{brief.nextValidation}</p></div>
+                          </div>
+                          {brief.status === "ready" && !brief.stale && (
+                            <div className="research-decision-controls">
+                              <label>
+                                <span>决策备注 / 缩范围限制（选“先缩范围”时必填）</span>
+                                <input value={researchNote} onChange={(event) => setResearchNote(event.target.value)} placeholder="例如：只做单机、单一核心机制、不做多人" />
+                              </label>
+                              <div>
+                                <button className="research-proceed" disabled={busy} onClick={() => void decideResearch("proceed")}><Check size={14} />带反证推进到 G0</button>
+                                <button className="research-narrow" disabled={busy} onClick={() => void decideResearch("narrow")}><ShieldCheck size={14} />先缩范围再立项</button>
+                                <button className="research-stop" disabled={busy} onClick={() => void decideResearch("stop")}><X size={14} />停止这个方向</button>
+                              </div>
+                            </div>
+                          )}
+                          {brief.status === "insufficient" && (
+                            <div className="research-insufficient-note">当前样本不足，不能由人强行放行。换一个更接近玩家搜索习惯的品类词后重新运行。</div>
+                          )}
+                          {state.research.researchApproved && !state.research.g0ApprovalFresh && (
+                            <div className="research-g0-confirm">
+                              {state.research.missingNodeTypes.length > 0 ? (
+                                <>
+                                  <div><small>R0 已通过 · G0 结构未齐</small><p>还缺：{state.research.missingNodeTypes.join("、")}。让 Director 把调研里的机会与反证写成项目宪章、玩家承诺、体验支柱和核心循环。</p></div>
+                                  <button onClick={() => setView("studio")}>去 Director 补全 G0 <ArrowRight size={14} /></button>
+                                </>
+                              ) : (
+                                <>
+                                  <div><small>G0 人工确认</small><p>宪章结构已齐。确认即代表你接受当前意义、玩家承诺、体验支柱、核心循环，以及调研留下的最强反证。</p></div>
+                                  <label><span>确认备注（可选）</span><input value={researchNote} onChange={(event) => setResearchNote(event.target.value)} placeholder="例如：接受单人范围与 30 天验证上限" /></label>
+                                  <button className="research-proceed" disabled={busy} onClick={() => void confirmG0Charter()}><Check size={14} />确认当前宪章并放行 G0</button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                          {state.research.g0ApprovalFresh && (
+                            <div className="research-approved"><Check size={16} /><span>G0 已由你确认。当前宪章的核心内容若被修改，旧确认会自动失效并退回待确认。</span></div>
+                          )}
+                          {brief.decision === "stop" && (
+                            <div className="research-stopped"><CircleAlert size={16} /><span>你已停止这个方向。可以修改想法或检索词后重新调研，但平台不会沿用旧批准。</span></div>
+                          )}
+                        </article>
+
+                        <div className="research-findings-grid">
+                          <article className="research-finding-column facts">
+                            <div><Code2 size={17} /><strong>外部事实</strong><small>来源可核对，不冒充判断</small></div>
+                            {facts.map((finding) => (
+                              <div className="research-finding" key={finding.id}>
+                                <span>{findingCategoryLabel(finding.category)}</span>
+                                <p>{finding.statement}</p>
+                                <small>{finding.sourceIds.length} 个来源</small>
+                              </div>
+                            ))}
+                          </article>
+                          <article className="research-finding-column inferences">
+                            <div><Sparkles size={17} /><strong>AI 推断与反证</strong><small>只是待验证假设</small></div>
+                            {inferences.length ? inferences.map((finding) => (
+                              <div className="research-finding" key={finding.id}>
+                                <span>{findingCategoryLabel(finding.category)} · 置信度 {Math.round(finding.confidence * 100)}%</span>
+                                <p>{finding.statement}</p>
+                                <small>{finding.sourceIds.length} 个来源</small>
+                              </div>
+                            )) : <p className="research-no-inference">当前没有足够样本形成方向性推断。</p>}
+                          </article>
+                        </div>
+
+                        <div className="research-comparables-head"><div><strong>比较样本</strong><small>商店元数据是发现入口，不是销量、利润或玩家体验证据</small></div><span>{brief.comparables.length} 款</span></div>
+                        <div className="research-comparable-grid">
+                          {brief.comparables.map((item) => (
+                            <article className="research-comparable" key={item.appId}>
+                              <div className="research-comparable-title">
+                                <div><strong>{item.title}</strong><small>{item.developers.join(" / ") || "开发者未标注"}</small></div>
+                                <a href={item.url} target="_blank" rel="noreferrer" aria-label={`打开 ${item.title} 的 Steam 页面`}><ExternalLink size={15} /></a>
+                              </div>
+                              <p>{item.shortDescription || "商店未提供简介。"}</p>
+                              <div className="research-comparable-facts">
+                                <span><b>价格</b>{item.isFree ? "免费" : item.priceUsd !== null ? `$${item.priceUsd.toFixed(2)}` : "未公开"}</span>
+                                <span><b>上线</b>{item.comingSoon ? "即将推出" : item.releaseDate ?? "未标注"}</span>
+                                <span><b>Steam 推荐</b>{item.recommendationsTotal !== null ? item.recommendationsTotal.toLocaleString("zh-CN") : "未公开"}</span>
+                              </div>
+                              <div className="research-tags">{item.genres.slice(0, 4).map((genre) => <span key={genre}>{genre}</span>)}</div>
+                            </article>
+                          ))}
+                        </div>
+
+                        <details className="research-source-ledger">
+                          <summary><BookOpen size={15} /><strong>来源快照台账</strong><span>{brief.sources.length} 份 · 有效期至 {new Date(brief.validUntil).toLocaleDateString("zh-CN")}</span></summary>
+                          <div>
+                            {brief.sources.map((source) => (
+                              <article key={source.id}>
+                                <div><strong>{source.title}</strong><small>{source.publisher} · 抓取于 {new Date(source.fetchedAt).toLocaleString("zh-CN")}</small></div>
+                                <p>{source.excerpt || "无摘要"}</p>
+                                <code>{source.contentSha256}</code>
+                                <a href={source.url} target="_blank" rel="noreferrer">原始来源 <ExternalLink size={12} /></a>
+                              </article>
+                            ))}
+                          </div>
+                        </details>
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+            </section>
+          </div>
+        )}
 
         {view === "studio" && (
           <div className="studio-grid">
@@ -2114,6 +2484,7 @@ export function App() {
                         <span>{proposal.memoryUsed.rejectedCandidates} 个已否决候选</span>
                         <span>{proposal.memoryUsed.rollbacks} 次回退</span>
                         <span>{proposal.memoryUsed.gateBlockers} 个门禁问题</span>
+                        {Boolean(proposal.memoryUsed.researchSources) && <span>{proposal.memoryUsed.researchSources} 个调研样本</span>}
                       </div>
                       {proposal.memoryUsed.latestLesson && <p>最近教训：{proposal.memoryUsed.latestLesson}</p>}
                       {proposal.memoryConflict && (

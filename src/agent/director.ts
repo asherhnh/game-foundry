@@ -27,6 +27,8 @@ export type DirectorProposal = {
     rejectedCandidates: number;
     rollbacks: number;
     gateBlockers: number;
+    researchSources: number;
+    researchBriefId: string | null;
     latestLesson: string | null;
   };
   memoryConflict?: {
@@ -78,6 +80,31 @@ export type DirectorMemory = {
     title: string;
     fix: string;
   }>;
+  research?: {
+    briefId: string;
+    idea: string;
+    query: string;
+    status: string;
+    decision: string | null;
+    decisionNote: string;
+    stale: boolean;
+    recommendation: string;
+    strongestCounterargument: string;
+    comparables: Array<{
+      title: string;
+      priceUsd: number | null;
+      releaseDate: string | null;
+      genres: string[];
+      recommendationsTotal: number | null;
+    }>;
+    findings: Array<{
+      category: string;
+      statement: string;
+      basis: "fact" | "inference";
+      confidence: number;
+      sourceIds: string[];
+    }>;
+  } | null;
 };
 
 export interface DirectorGateway {
@@ -137,6 +164,8 @@ function withMemory(
       rejectedCandidates: memory.rejectedCandidates.length,
       rollbacks: memory.rollbacks.length,
       gateBlockers: memory.gateBlockers.length,
+      researchSources: memory.research?.comparables.length ?? 0,
+      researchBriefId: memory.research?.briefId ?? null,
       latestLesson
     },
     ...(conflict ? { memoryConflict: conflict } : {})

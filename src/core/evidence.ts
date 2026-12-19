@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { GraphService, GraphState } from "./graph.js";
-import { EvidenceFreshness, evaluateGates } from "./rules.js";
+import { EvidenceFreshness, evaluateGates, GateEvaluationContext } from "./rules.js";
 import {
   EvidenceKind,
   EvidenceReport,
@@ -72,7 +72,8 @@ function mapEvidence(row: EvidenceRow): EvidenceReport {
 export class EvidenceService {
   constructor(
     private readonly database: FoundryDatabase,
-    private readonly graph: GraphService
+    private readonly graph: GraphService,
+    private readonly gateContext?: (projectId: string) => GateEvaluationContext
   ) {}
 
   dependencyDigest(projectId: string, subjectIds: string[], dependencyIds: string[] = []): string {
@@ -165,7 +166,13 @@ export class EvidenceService {
 
   gates(projectId: string): GateEvaluation[] {
     const state = this.graph.getState(projectId);
-    return evaluateGates(state.nodes, state.edges, this.freshness(projectId), state.project.revision);
+    return evaluateGates(
+      state.nodes,
+      state.edges,
+      this.freshness(projectId),
+      state.project.revision,
+      this.gateContext?.(projectId)
+    );
   }
 
   markStaleAudit(projectId: string): void {

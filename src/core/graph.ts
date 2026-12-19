@@ -164,6 +164,7 @@ export class GraphService {
       options.workspacePath
     );
     const timestamp = nowIso();
+    const initialStage = options.isSample === true ? "G0" : "R0";
     const project: Project = {
       id,
       name: normalizedName,
@@ -171,7 +172,7 @@ export class GraphService {
       isSample: options.isSample === true,
       archivedAt: null,
       workspacePath,
-      stage: "G0",
+      stage: initialStage,
       revision: 1,
       createdAt: timestamp,
       updatedAt: timestamp
@@ -180,9 +181,9 @@ export class GraphService {
       this.database.db
         .prepare(
           `INSERT INTO projects(id, name, description, is_sample, archived_at, workspace_path, stage, revision, created_at, updated_at)
-           VALUES (?, ?, ?, ?, NULL, ?, 'G0', 1, ?, ?)`
+           VALUES (?, ?, ?, ?, NULL, ?, ?, 1, ?, ?)`
         )
-        .run(id, normalizedName, project.description, project.isSample ? 1 : 0, workspacePath, timestamp, timestamp);
+        .run(id, normalizedName, project.description, project.isSample ? 1 : 0, workspacePath, initialStage, timestamp, timestamp);
       this.writeRevisionSnapshot({ project, nodes: [], edges: [] }, "project.create", id, "System", timestamp);
     });
     return project;

@@ -169,6 +169,44 @@ export class FoundryDatabase {
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS research_briefs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        idea TEXT NOT NULL,
+        query TEXT NOT NULL,
+        input_digest TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ready',
+        recommendation TEXT NOT NULL,
+        recommendation_label TEXT NOT NULL,
+        recommendation_reason TEXT NOT NULL,
+        strongest_counterargument TEXT NOT NULL,
+        next_validation TEXT NOT NULL,
+        sources_json TEXT NOT NULL DEFAULT '[]',
+        comparables_json TEXT NOT NULL DEFAULT '[]',
+        findings_json TEXT NOT NULL DEFAULT '[]',
+        decision TEXT,
+        decision_note TEXT NOT NULL DEFAULT '',
+        decided_at TEXT,
+        created_at TEXT NOT NULL,
+        valid_until TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_research_briefs_project ON research_briefs(project_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS gate_approvals (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        gate TEXT NOT NULL,
+        subject_digest TEXT NOT NULL,
+        research_brief_id TEXT,
+        approved_by TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        FOREIGN KEY (research_brief_id) REFERENCES research_briefs(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_gate_approvals_project ON gate_approvals(project_id, gate, created_at DESC);
+
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,

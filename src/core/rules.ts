@@ -15,6 +15,14 @@ export type EvidenceFreshness = {
   subjectIds: string[];
 };
 
+export type GateEvaluationContext = {
+  tracked: boolean;
+  researchStatus?: "missing" | "ready" | "approved" | "insufficient" | "stopped" | "stale";
+  researchApproved?: boolean;
+  g0ApprovalFresh?: boolean;
+  researchBriefId?: string | null;
+};
+
 function finding(
   code: string,
   severity: RuleFinding["severity"],
@@ -464,7 +472,8 @@ export function evaluateGates(
   nodes: GraphNode[],
   edges: GraphEdge[],
   evidence: EvidenceFreshness[],
-  revision: number
+  revision: number,
+  gateContext?: GateEvaluationContext
 ): GateEvaluation[] {
   const findings = validateGraph(nodes, edges, evidence);
   const hard = findings.filter((item) => item.severity === "hard");
@@ -495,15 +504,62 @@ export function evaluateGates(
           );
         }
       }
+      if (gateContext?.tracked) {
+        if (!gateContext.researchApproved) {
+          const status = gateContext.researchStatus ?? "missing";
+          const detail: Record<string, [string, string]> = {
+            missing: [
+              "尚未完成 R0 行业与品类调研",
+              "先运行 AI 品类调研，生成带来源快照的比较样本，并由人决定推进、缩范围或停止。"
+            ],
+            ready: [
+              "R0 调研快照尚未由人决策",
+              "查看推荐、最强反证与来源快照后，在 Research Room 明确选择推进、缩范围或停止。"
+            ],
+            insufficient: [
+              "R0 调研证据不足",
+              "当前有效比较样本少于 3 个；更换品类检索词或补充可信来源后重跑，不能用空结果立项。"
+            ],
+            stopped: [
+              "R0 决策为停止",
+              "该方向已停止；只有重新调研并做出新的推进决策后才可进入 G0。"
+            ],
+            stale: [
+              "R0 调研快照已过期",
+              "外部商店快照超过有效期；重新抓取并确认，不让旧市场信息放行新立项。"
+            ]
+          };
+          const [title, message] = detail[status] ?? detail.missing;
+          blockers.push(
+            finding("GF-G0-RESEARCH", "hard", title, message, [], "进入 Research Room 完成或更新 R0 调研。")
+          );
+        } else if (!gateContext.g0ApprovalFresh) {
+          blockers.push(
+            finding(
+              "GF-G0-CONFIRM",
+              "hard",
+              "G0 宪章尚未由人确认",
+              "调研通过不等于立项通过；人必须确认当前宪章、承诺、支柱与核心循环这一组立项依据。",
+              [],
+              "核对 G0 草案后在 Research Room 点击确认立项；宪章内容改变后需要重新确认。"
+            )
+          );
+        }
+      }
+      const allBlockers = [...blockers, ...hard.filter((item) => item.code === "GF-HARD-002")];
       return {
         gate,
-        status: blockers.length ? "blocked" : "passed",
-        blockers: [...blockers, ...hard.filter((item) => item.code === "GF-HARD-002")],
+        status: allBlockers.length ? "blocked" : "passed",
+        blockers: allBlockers,
         warnings,
         evidenceIds,
         revision,
         rulePackVersion: RULE_PACK_VERSION,
-        reason: blockers.length ? "项目底线尚未成型。" : "项目宪章、承诺、支柱和核心循环齐全。"
+        reason: allBlockers.length
+          ? blockers.some((item) => item.code === "GF-G0-RESEARCH" || item.code === "GF-G0-CONFIRM")
+            ? "R0 调研或 G0 人工确认尚未完成。"
+            : "项目底线尚未成型。"
+          : "R0 调研、人工确认及项目宪章、承诺、支柱和核心循环齐全。"
       };
     }
 
