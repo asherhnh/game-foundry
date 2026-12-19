@@ -437,8 +437,9 @@ type ProjectSummary = {
   updatedAt: string;
 };
 type AISettingsPublic = {
-  provider: "demo" | "openai" | "codex" | "claude_code";
+  provider: "demo" | "openai" | "deepseek" | "codex" | "claude_code";
   openai: { baseUrl: string; model: string; hasApiKey: boolean; apiKeyHint: string };
+  deepseek: { baseUrl: string; model: string; hasApiKey: boolean; apiKeyHint: string };
   codex: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
   claudeCode: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
 };
@@ -640,6 +641,7 @@ function traceSignalLabel(signal: TraceSignal): string {
 
 function providerLabel(provider: AISettingsPublic["provider"]): string {
   if (provider === "openai") return "OpenAI 兼容 API";
+  if (provider === "deepseek") return "DeepSeek 直连";
   if (provider === "codex") return "本地 Codex CLI";
   if (provider === "claude_code") return "本地 Claude Code";
   return "本地确定性 Director";
@@ -696,6 +698,10 @@ export function App() {
   const [openaiModel, setOpenaiModel] = useState("gpt-4.1-mini");
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [clearOpenaiKey, setClearOpenaiKey] = useState(false);
+  const [deepseekBaseUrl, setDeepseekBaseUrl] = useState("https://api.deepseek.com");
+  const [deepseekModel, setDeepseekModel] = useState("deepseek-flash");
+  const [deepseekApiKey, setDeepseekApiKey] = useState("");
+  const [clearDeepseekKey, setClearDeepseekKey] = useState(false);
   const [codexCommand, setCodexCommand] = useState("codex");
   const [codexModel, setCodexModel] = useState("");
   const [claudeCommand, setClaudeCommand] = useState("claude");
@@ -1010,6 +1016,12 @@ export function App() {
             apiKey: openaiApiKey,
             clearApiKey: clearOpenaiKey
           },
+          deepseek: {
+            baseUrl: deepseekBaseUrl,
+            model: deepseekModel,
+            apiKey: deepseekApiKey,
+            clearApiKey: clearDeepseekKey
+          },
           codex: { command: codexCommand, model: codexModel },
           claudeCode: { command: claudeCommand, model: claudeModel }
         })
@@ -1017,6 +1029,8 @@ export function App() {
       setState((current) => (current ? { ...current, aiSettings: payload.settings } : current));
       setOpenaiApiKey("");
       setClearOpenaiKey(false);
+      setDeepseekApiKey("");
+      setClearDeepseekKey(false);
       setSettingsMessage(`已保存 AI 配置：${providerLabel(payload.settings.provider)}。下一轮 Director 请求立即生效。`);
     } catch (settingsError) {
       setError(settingsError instanceof Error ? settingsError.message : String(settingsError));
@@ -1267,6 +1281,10 @@ export function App() {
     setOpenaiModel(settings.openai.model);
     setOpenaiApiKey("");
     setClearOpenaiKey(false);
+    setDeepseekBaseUrl(settings.deepseek.baseUrl);
+    setDeepseekModel(settings.deepseek.model);
+    setDeepseekApiKey("");
+    setClearDeepseekKey(false);
     setCodexCommand(settings.codex.command);
     setCodexModel(settings.codex.model);
     setClaudeCommand(settings.claudeCode.command);
@@ -1276,6 +1294,9 @@ export function App() {
     state?.aiSettings?.openai.baseUrl,
     state?.aiSettings?.openai.model,
     state?.aiSettings?.openai.hasApiKey,
+    state?.aiSettings?.deepseek.baseUrl,
+    state?.aiSettings?.deepseek.model,
+    state?.aiSettings?.deepseek.hasApiKey,
     state?.aiSettings?.codex.command,
     state?.aiSettings?.codex.model,
     state?.aiSettings?.claudeCode.command,
@@ -3485,6 +3506,7 @@ export function App() {
                   {([
                     ["demo", "本地确定性", "无需网络或密钥；使用内置规则与模板"],
                     ["openai", "OpenAI 兼容 API", "配置 Base URL、模型与 API Key"],
+                    ["deepseek", "DeepSeek 直连", "使用 DEEPSEEK_API_KEY 或保存本机密钥"],
                     ["codex", "本地 Codex CLI", "复用本机 Codex 登录与额度"],
                     ["claude_code", "本地 Claude Code", "复用本机 Claude Code 登录"]
                   ] as const).map(([id, label, detail]) => (
@@ -3503,6 +3525,15 @@ export function App() {
                     <label className="settings-wide"><span>API Key</span><input type="password" value={openaiApiKey} disabled={clearOpenaiKey} onChange={(event) => setOpenaiApiKey(event.target.value)} placeholder={state.aiSettings.openai.hasApiKey ? `已保存 ${state.aiSettings.openai.apiKeyHint}；留空保持不变` : "输入 API Key"} /></label>
                     {state.aiSettings.openai.hasApiKey && <label className="settings-checkbox"><input type="checkbox" checked={clearOpenaiKey} onChange={(event) => setClearOpenaiKey(event.target.checked)} />清除已保存的 API Key</label>}
                     <p className="settings-wide settings-note">仅 Director 请求使用该凭据；不会写入项目源码、Worker 环境或发布适配器。</p>
+                  </div>
+                )}
+                {aiProvider === "deepseek" && (
+                  <div className="settings-form-grid">
+                    <label><span>API Base URL</span><input value={deepseekBaseUrl} onChange={(event) => setDeepseekBaseUrl(event.target.value)} placeholder="https://api.deepseek.com" /></label>
+                    <label><span>模型</span><input value={deepseekModel} onChange={(event) => setDeepseekModel(event.target.value)} placeholder="deepseek-flash" /></label>
+                    <label className="settings-wide"><span>API Key</span><input type="password" value={deepseekApiKey} disabled={clearDeepseekKey} onChange={(event) => setDeepseekApiKey(event.target.value)} placeholder={state.aiSettings.deepseek.hasApiKey ? `已保存 ${state.aiSettings.deepseek.apiKeyHint}；留空保持不变` : "输入 DeepSeek API Key"} /></label>
+                    {state.aiSettings.deepseek.hasApiKey && <label className="settings-checkbox"><input type="checkbox" checked={clearDeepseekKey} onChange={(event) => setClearDeepseekKey(event.target.checked)} />清除已保存的 API Key</label>}
+                    <p className="settings-wide settings-note">直连 /chat/completions，不经过 Codex CLI 的插件与 MCP 冷启动；不继承全局 max 推理强度。</p>
                   </div>
                 )}
                 {aiProvider === "codex" && (

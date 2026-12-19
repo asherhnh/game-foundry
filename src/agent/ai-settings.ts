@@ -2,11 +2,16 @@ import { spawnSync } from "node:child_process";
 import { FoundryDatabase, parseJson } from "../core/database.js";
 import { commandInvocation, readVersion, resolveExecutableCommand } from "../adapters/tools.js";
 
-export type AIProviderKind = "demo" | "openai" | "codex" | "claude_code";
+export type AIProviderKind = "demo" | "openai" | "deepseek" | "codex" | "claude_code";
 
 export type AISettings = {
   provider: AIProviderKind;
   openai: {
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+  };
+  deepseek: {
     apiKey: string;
     baseUrl: string;
     model: string;
@@ -24,6 +29,12 @@ export type AISettings = {
 export type AISettingsPublic = {
   provider: AIProviderKind;
   openai: {
+    baseUrl: string;
+    model: string;
+    hasApiKey: boolean;
+    apiKeyHint: string;
+  };
+  deepseek: {
     baseUrl: string;
     model: string;
     hasApiKey: boolean;
@@ -48,7 +59,7 @@ export type AISettingsPublic = {
 };
 
 const SETTINGS_KEY = "ai.settings.v1";
-const PROVIDERS: AIProviderKind[] = ["demo", "openai", "codex", "claude_code"];
+const PROVIDERS: AIProviderKind[] = ["demo", "openai", "deepseek", "codex", "claude_code"];
 
 export class AISettingsService {
   private readonly detectionCache = new Map<
@@ -80,6 +91,11 @@ export class AISettingsService {
         baseUrl: stored.openai?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
         model: stored.openai?.model || process.env.OPENAI_MODEL || "gpt-4.1-mini"
       },
+      deepseek: {
+        apiKey: stored.deepseek?.apiKey || process.env.DEEPSEEK_API_KEY || "",
+        baseUrl: stored.deepseek?.baseUrl || process.env.FOUNDRY_DEEPSEEK_BASE_URL || "https://api.deepseek.com",
+        model: stored.deepseek?.model || process.env.FOUNDRY_DEEPSEEK_MODEL || "deepseek-flash"
+      },
       codex: {
         command: stored.codex?.command || process.env.FOUNDRY_CODEX_BIN || "codex",
         model: stored.codex?.model || ""
@@ -96,6 +112,7 @@ export class AISettingsService {
     const codex = this.detect("codex", settings.codex.command);
     const claude = this.detect("claude_code", settings.claudeCode.command);
     const key = settings.openai.apiKey;
+    const deepseekKey = settings.deepseek.apiKey;
     return {
       provider: settings.provider,
       openai: {
@@ -103,6 +120,12 @@ export class AISettingsService {
         model: settings.openai.model,
         hasApiKey: Boolean(key),
         apiKeyHint: key ? `••••${key.slice(-4)}` : ""
+      },
+      deepseek: {
+        baseUrl: settings.deepseek.baseUrl,
+        model: settings.deepseek.model,
+        hasApiKey: Boolean(deepseekKey),
+        apiKeyHint: deepseekKey ? `••••${deepseekKey.slice(-4)}` : ""
       },
       codex: {
         command: settings.codex.command,
@@ -172,6 +195,7 @@ export class AISettingsService {
   save(input: {
     provider?: AIProviderKind;
     openai?: { apiKey?: string; baseUrl?: string; model?: string; clearApiKey?: boolean };
+    deepseek?: { apiKey?: string; baseUrl?: string; model?: string; clearApiKey?: boolean };
     codex?: { command?: string; model?: string };
     claudeCode?: { command?: string; model?: string };
   }): AISettingsPublic {
@@ -183,12 +207,22 @@ export class AISettingsService {
     let apiKey = current.openai?.apiKey ?? "";
     if (input.openai?.clearApiKey) apiKey = "";
     else if (input.openai?.apiKey?.trim()) apiKey = input.openai.apiKey.trim();
+    const deepseekBaseUrl = (input.deepseek?.baseUrl ?? current.deepseek?.baseUrl ?? this.get().deepseek.baseUrl).trim();
+    if (!/^https?:\/\//i.test(deepseekBaseUrl)) throw new Error("DeepSeek 接口地址必须以 http:// 或 https:// 开头。");
+    let deepseekApiKey = current.deepseek?.apiKey ?? "";
+    if (input.deepseek?.clearApiKey) deepseekApiKey = "";
+    else if (input.deepseek?.apiKey?.trim()) deepseekApiKey = input.deepseek.apiKey.trim();
     const next: AISettings = {
       provider,
       openai: {
         apiKey,
         baseUrl,
         model: (input.openai?.model ?? current.openai?.model ?? this.get().openai.model).trim() || "gpt-4.1-mini"
+      },
+      deepseek: {
+        apiKey: deepseekApiKey,
+        baseUrl: deepseekBaseUrl,
+        model: (input.deepseek?.model ?? current.deepseek?.model ?? this.get().deepseek.model).trim() || "deepseek-flash"
       },
       codex: {
         command: (input.codex?.command ?? current.codex?.command ?? this.get().codex.command).trim() || "codex",

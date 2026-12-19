@@ -132,6 +132,24 @@ test("configured OpenAI-compatible Director uses the saved endpoint, model and k
     assert.equal(captured.url, "/v1/chat/completions");
     assert.equal(captured.authorization, "Bearer sk-runtime-secret-5678");
     assert.equal(captured.body?.model, "foundry-mock");
+
+    const savedDeepSeek = runtime.aiSettings.save({
+      provider: "deepseek",
+      deepseek: {
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        model: "deepseek-mock",
+        apiKey: "sk-deepseek-runtime-4321"
+      }
+    });
+    assert.equal(savedDeepSeek.provider, "deepseek");
+    assert.equal(savedDeepSeek.deepseek.hasApiKey, true);
+    assert.equal(savedDeepSeek.deepseek.apiKeyHint, "••••4321");
+    assert.equal(JSON.stringify(savedDeepSeek).includes("sk-deepseek-runtime"), false);
+    const deepseekProposal = await runtime.director.propose("再做一个最小机制", runtime.graph.getState(project.id));
+    assert.equal(deepseekProposal.mode, "model");
+    assert.equal(captured.url, "/v1/chat/completions");
+    assert.equal(captured.authorization, "Bearer sk-deepseek-runtime-4321");
+    assert.equal(captured.body?.model, "deepseek-mock");
   } finally {
     await new Promise<void>((resolve) => mock.close(() => resolve()));
     runtime.database.close();

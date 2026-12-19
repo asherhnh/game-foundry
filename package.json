@@ -31,6 +31,7 @@
     "smoke:beta-ui": "tsx scripts/beta-ui-smoke.ts",
     "smoke:release-ui": "tsx scripts/release-ui-smoke.ts",
     "smoke:online-ui": "tsx scripts/online-ui-smoke.ts",
+    "smoke:director-ui": "tsx scripts/director-ui-smoke.ts",
     "build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-launcher.ps1",
     "launch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows-launcher.ps1",
     "start": "node dist/cli.js serve"

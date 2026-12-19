@@ -294,7 +294,8 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 |---|---|---|
 | 本地确定性 | 无需网络或密钥 | 离线验收完整流程，结果可重复 |
 | OpenAI 兼容 API | Base URL、模型、API Key | OpenAI 或兼容 `/chat/completions` 的服务 |
-| 本地 Codex CLI | 自动探测 `codex`，可改命令/模型 | 复用本机 Codex 登录与额度 |
+| DeepSeek 直连 | `DEEPSEEK_API_KEY` 或页面密钥、Base URL、模型 | 直接调用 `/chat/completions`，不经 CLI 插件/MCP 冷启动；当前默认 `deepseek-flash` |
+| 本地 Codex CLI | 自动探测 `codex`，可改命令/模型 | 使用独立临时 `CODEX_HOME`、low reasoning 与异步子进程，不加载全局 MCP/插件 |
 | 本地 Claude Code | 自动探测 `claude`，可改命令/模型 | 需要先执行 `claude auth login` |
 
 - 环境设置会区分“未安装 / 已安装未登录 / 已就绪”，并显示探测到的实际路径与版本。
@@ -302,7 +303,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 - 模型只生成受 Schema 校验的 `DesignPatch`，不能绕过 CAS、硬规则、证据或人工决策。
 - 默认模型调用超时 5 分钟；可用 `FOUNDRY_AI_TIMEOUT_MS` 覆盖。
 - 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 仍可作为首次启动前的默认值。
-- 当前验收：本机 Codex CLI 的已保存配置已真实返回合法机制提案；OpenAI 兼容路径通过本地模拟服务验证；本机 Claude Code 探测成功，登录后即可选用。
+- 当前验收：本机 DeepSeek 直连已真实返回合法机制提案（约 3.6 秒）；Codex CLI 使用独立轻量 `CODEX_HOME` 后不再卡插件/MCP；OpenAI 兼容路径通过本地模拟服务验证。
 
 ### 文档
 
@@ -430,7 +431,8 @@ Open **Environment Settings** in the left rail. Changes take effect for the next
 |---|---|---|
 | Local deterministic | None | Offline, repeatable process verification |
 | OpenAI-compatible API | Base URL, model, API key | OpenAI or any compatible `/chat/completions` endpoint |
-| Local Codex CLI | Auto-detected `codex`; command/model overrides | Reuse the local Codex login and quota |
+| DeepSeek direct | `DEEPSEEK_API_KEY` or page key, base URL, model | Calls `/chat/completions` directly, avoiding CLI plugin/MCP cold-start; defaults to `deepseek-flash` |
+| Local Codex CLI | Auto-detected `codex`; command/model overrides | Uses an isolated temporary `CODEX_HOME`, low reasoning and an async child process without global MCP/plugins |
 | Local Claude Code | Auto-detected `claude`; run `claude auth login` first | Reuse the local Claude Code login and quota |
 
 - The UI separates **not installed / installed but not logged in / ready**, and shows the detected executable path and version.
@@ -438,7 +440,7 @@ Open **Environment Settings** in the left rail. Changes take effect for the next
 - Model output is still only a schema-validated `DesignPatch`; it cannot bypass CAS, hard rules, evidence or human decisions.
 - Default model timeout is 5 minutes; override with `FOUNDRY_AI_TIMEOUT_MS`.
 - `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL` remain available as first-run defaults.
-- Verified here: the saved local Codex CLI path returned a valid real proposal; the OpenAI-compatible path passed against a local mock endpoint; Claude Code was detected as installed but not logged in, so login is the only remaining local step.
+- Verified here: the DeepSeek direct path returned a valid real proposal in about 3.6 seconds; Codex CLI no longer stalls on global plugin/MCP startup after switching to an isolated lightweight `CODEX_HOME`; the OpenAI-compatible path passed against a local mock endpoint.
 
 ### Three real Godot mechanisms
 

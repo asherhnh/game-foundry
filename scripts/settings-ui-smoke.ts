@@ -112,7 +112,7 @@ try {
         minimumVisibleFontPx: minimumFont,
         settingsMinimumFontPx: settingsLayout.minimumFont,
         laptopSettingsOverflowPx: laptopLayout.horizontalOverflow,
-        aiProviders: ["demo", "openai", "codex", "claude_code"],
+        aiProviders: ["demo", "openai", "deepseek", "codex", "claude_code"],
         openaiKeyMasked: true,
         projectWorkspaceConfigured: true
       },
