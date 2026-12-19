@@ -22,9 +22,10 @@ try {
       node: process.version,
       godot,
       itch,
+      sandbox: runtime.sandbox.doctor(),
       database: runtime.database.filePath,
       verdict: doctorVerdict(godot, itch),
-      note: "Only a pinned Godot, complete Windows export templates, Butler and a prepared itch target with credentials yield ready-for-m0-spike. Fixture evidence cannot pass gates."
+      note: "This verdict covers external M0 prerequisites only; `pnpm run m0` also requires fresh engine, export, real-window and AppContainer evidence. Fixture evidence cannot pass game gates."
     });
   } else if (command === "m0") {
     const godot = runtime.godot.doctor();
@@ -44,7 +45,8 @@ try {
         gdunit: evidence("gdunit4-headless.json"),
         window: evidence("window.json"),
         exportEvidence: evidence("windows-export.json"),
-        itchPublish: evidence("itch-publish.json")
+        itchPublish: evidence("itch-publish.json"),
+        workerIsolation: evidence("worker-os-isolation.json")
       })
     );
   } else if (command === "state") {

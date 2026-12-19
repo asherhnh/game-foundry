@@ -18,6 +18,8 @@
     "m0:export": "tsx scripts/m0-export.ts",
     "m0:window": "tsx scripts/m0-window.ts",
     "m0:itch": "tsx scripts/m0-itch.ts",
+    "m0:sandbox": "tsx scripts/m0-worker-sandbox.ts",
+    "build:windows-sandbox": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-sandbox.ps1",
     "holdout": "tsx scripts/holdout.ts",
     "smoke:tournament-ui": "tsx scripts/tournament-ui-smoke.ts",
     "smoke:pulse-ui": "tsx scripts/pulse-ui-smoke.ts",

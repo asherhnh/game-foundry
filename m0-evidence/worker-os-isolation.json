@@ -1,0 +1,84 @@
+{
+  "kind": "windows-appcontainer-worker-isolation",
+  "status": "passed",
+  "createdAt": "2026-12-19T18:45:39.074Z",
+  "sandboxHost": {
+    "path": "native/sandbox/FoundrySandboxHost.exe",
+    "sha256": "32c06ef43dbea5cec75e4b86efa0860ccb6b18d3e7baa9686539b79b601ee6e7"
+  },
+  "probe": {
+    "exitCode": 0,
+    "result": {
+      "insideWrite": "ok",
+      "secretRead": "EPERM",
+      "outsideWrite": "EPERM",
+      "hasButlerKey": false,
+      "sandboxMarker": "windows-appcontainer",
+      "network": "ETIMEDOUT"
+    },
+    "insideText": "sandbox-write-ok",
+    "outsideWriteExists": false,
+    "connectionsObserved": 0,
+    "attestation": {
+      "kind": "windows-appcontainer-execution",
+      "profileName": "GameFoundry.Worker.fc81acd876da420d",
+      "appContainerSid": "S-1-15-2-4129911867-4180708593-3265826112-1057948821-3924579729-1145784618-2608321689",
+      "capabilityCount": 0,
+      "networkCapabilities": "none",
+      "jobObjectKillOnClose": true,
+      "timedOut": false,
+      "childExitCode": 0,
+      "childPid": 38048,
+      "stagingDir": "C:\\Users\\hanes\\AppData\\Local\\Temp\\foundry-sandbox-m0-933i2m\\probe-work",
+      "isolatedWorkDir": "C:\\Users\\hanes\\AppData\\Local\\Packages\\gamefoundry.worker.fc81acd876da420d\\AC\\Worker",
+      "timeoutMs": 15000,
+      "completedAt": "2026-12-19T18:45:37.3454114Z"
+    },
+    "stdout": "FOUNDRY_SANDBOX_PROBE {\"insideWrite\":\"ok\",\"secretRead\":\"EPERM\",\"outsideWrite\":\"EPERM\",\"hasButlerKey\":false,\"sandboxMarker\":\"windows-appcontainer\",\"network\":\"ETIMEDOUT\"}",
+    "stderr": ""
+  },
+  "timeoutProbe": {
+    "exitCode": 124,
+    "timedOut": true,
+    "pids": {
+      "parent": 20040,
+      "child": 7796
+    },
+    "parentAlive": false,
+    "childAlive": false,
+    "durationMs": 1598,
+    "attestation": {
+      "kind": "windows-appcontainer-execution",
+      "profileName": "GameFoundry.Worker.4d9316aa1b0c4b3e",
+      "appContainerSid": "S-1-15-2-1963225955-2532803471-1722410121-1449245350-3266975622-925314879-126076783",
+      "capabilityCount": 0,
+      "networkCapabilities": "none",
+      "jobObjectKillOnClose": true,
+      "timedOut": true,
+      "childExitCode": 124,
+      "childPid": 20040,
+      "stagingDir": "C:\\Users\\hanes\\AppData\\Local\\Temp\\foundry-sandbox-m0-933i2m\\timeout-work",
+      "isolatedWorkDir": "C:\\Users\\hanes\\AppData\\Local\\Packages\\gamefoundry.worker.4d9316aa1b0c4b3e\\AC\\Worker",
+      "timeoutMs": 1500,
+      "completedAt": "2026-12-19T18:45:38.9473876Z"
+    }
+  },
+  "checks": {
+    "hostAvailable": true,
+    "appContainerSid": true,
+    "zeroCapabilities": true,
+    "insideWriteSucceeded": true,
+    "outsideSecretBlocked": true,
+    "outsideWriteBlocked": true,
+    "localNetworkBlocked": true,
+    "noInheritedButlerKey": true,
+    "markerPresent": true,
+    "timeoutEnforced": true,
+    "processTreeTerminated": true,
+    "sandboxProfileCleaned": true
+  },
+  "limitations": [
+    "This run proves the Windows AppContainer execution boundary and process-tree timeout cleanup.",
+    "It is not evidence that a generated game is fun, complete or free of design defects."
+  ]
+}

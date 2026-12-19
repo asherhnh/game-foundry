@@ -10,6 +10,7 @@ import { GodotAdapter } from "../adapters/godot.js";
 import { JobQueue } from "../jobs/queue.js";
 import { CommandBroker, assertInside } from "../security/broker.js";
 import { GrantService } from "../security/grants.js";
+import { materializeWorkerBundleInSandbox, WorkerMaterialization } from "../security/worker-materializer.js";
 import { AISettingsService } from "../agent/ai-settings.js";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { EvidenceService, stableHash } from "./evidence.js";
@@ -411,6 +412,13 @@ export class ProductionService {
       | { contract_json: string }
       | undefined;
     const workerRunId = `run_worker_${randomUUID().slice(0, 8)}`;
+    const baseToolsPolicy = {
+      mode: "structured_file_bundle",
+      allowedPaths,
+      externalNetwork: false,
+      osSandbox: "windows-appcontainer",
+      capabilities: "none"
+    };
     this.recordAgentRun({
       id: workerRunId,
       projectId,
@@ -419,7 +427,7 @@ export class ProductionService {
       model: config.provider === "openai" ? config.openai.model : config.provider === "codex" ? config.codex.model || "default" : "deterministic",
       status: "running",
       contextHash: stableHash({ goal, id }),
-      toolsPolicy: { mode: "structured_file_bundle", allowedPaths, externalNetwork: false },
+      toolsPolicy: baseToolsPolicy,
       inputRevision: state.project.revision,
       outputDigest: null
     });
@@ -433,6 +441,26 @@ export class ProductionService {
       });
       const paths = output.files.map((file) => normalizeWorkOrderPath(file.path, allowedPaths));
       if (new Set(paths).size !== paths.length) throw new Error("Worker 返回了重复文件路径。");
+      const sandboxDir = path.join(productionRoot, "work-orders", id, "sandbox");
+      const materialized: WorkerMaterialization = await materializeWorkerBundleInSandbox({
+        workspaceRoot: projectWorkspace,
+        cwd: sandboxDir,
+        files: output.files.map((file, index) => ({ path: paths[index], content: file.content }))
+      });
+      this.graph.appendAudit(
+        projectId,
+        state.project.revision,
+        "Worker Sandbox",
+        "production.worker.materialized",
+        id,
+        {
+          executionId: materialized.executionId,
+          durationMs: materialized.durationMs,
+          receiptSha256: materialized.receiptSha256,
+          attestation: materialized.attestation
+        },
+        nowIso()
+      );
       const workerDir = path.join(productionRoot, "work-orders", id, "worker");
       if (existsSync(workerDir)) rmSync(workerDir, { recursive: true, force: true });
       mkdirSync(workerDir, { recursive: true });
@@ -477,7 +505,18 @@ export class ProductionService {
         model: config.provider === "openai" ? config.openai.model : config.provider === "codex" ? config.codex.model || "default" : "deterministic",
         status: "succeeded",
         contextHash: stableHash({ goal, id }),
-        toolsPolicy: { mode: "structured_file_bundle", allowedPaths, externalNetwork: false },
+        toolsPolicy: {
+          ...baseToolsPolicy,
+          sandboxAttestation: {
+            executionId: materialized.executionId,
+            appContainerSid: materialized.attestation.appContainerSid,
+            capabilityCount: 0,
+            networkCapabilities: "none",
+            jobObjectKillOnClose: true,
+            receiptSha256: materialized.receiptSha256,
+            durationMs: materialized.durationMs
+          }
+        },
         inputRevision: state.project.revision,
         outputDigest: stableHash(storedFiles)
       });
@@ -510,7 +549,7 @@ export class ProductionService {
         model: config.provider === "openai" ? config.openai.model : config.provider === "codex" ? config.codex.model || "default" : "deterministic",
         status: "failed",
         contextHash: stableHash({ goal, id }),
-        toolsPolicy: { mode: "structured_file_bundle", allowedPaths, externalNetwork: false },
+        toolsPolicy: baseToolsPolicy,
         inputRevision: state.project.revision,
         outputDigest: null
       });

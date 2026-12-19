@@ -8,6 +8,7 @@ import { ConfigurableProductionWorkerGateway, ProductionWorkerGateway } from "..
 import { JobQueue } from "../jobs/queue.js";
 import { Outbox } from "../jobs/outbox.js";
 import { CommandBroker } from "../security/broker.js";
+import { WindowsAppContainerSandbox } from "../security/windows-sandbox.js";
 import { GrantService } from "../security/grants.js";
 import { FoundryDatabase } from "./database.js";
 import { DEMO_PROJECT_ID, seedDemo } from "./demo.js";
@@ -59,6 +60,7 @@ export type FoundryRuntime = {
   outbox: Outbox;
   grants: GrantService;
   broker: CommandBroker;
+  sandbox: WindowsAppContainerSandbox;
   godot: GodotAdapter;
   itch: ItchAdapter;
   director: DirectorGateway;
@@ -135,6 +137,7 @@ export function createFoundry(
   jobs.recoverExpired();
   const grants = new GrantService(database);
   const broker = new CommandBroker(path.join(dataDir, "workspaces"));
+  const sandbox = new WindowsAppContainerSandbox(rootDir);
   mkdirSync(path.join(dataDir, "workspaces"), { recursive: true });
   production = new ProductionService(
     database,
@@ -188,6 +191,7 @@ export function createFoundry(
     outbox,
     grants,
     broker,
+    sandbox,
     godot,
     itch,
     director,

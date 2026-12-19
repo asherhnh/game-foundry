@@ -48,13 +48,15 @@ test("M0 evidence must be fresh and the overall spike stays blocked until real i
     headless: passed(),
     gdunit: passed(),
     window: passed(),
-    exportEvidence: passed()
+    exportEvidence: passed(),
+    workerIsolation: passed()
   };
   const ready = evaluateM0(base);
   assert.equal(ready.checks.find((check) => check.id === "gdunit4-headless")?.status, "passed");
   assert.equal(ready.checks.find((check) => check.id === "real-window-evidence")?.status, "passed");
   assert.equal(ready.checks.find((check) => check.id === "windows-export-clean-machine")?.status, "passed");
   assert.equal(ready.checks.find((check) => check.id === "itch-butler-unlisted")?.status, "ready-for-manual-go");
+  assert.equal(ready.checks.find((check) => check.id === "worker-os-isolation")?.status, "passed");
   assert.equal(ready.overall, "blocked");
 
   const stale = evaluateM0({ ...base, window: passed("engine-old") });

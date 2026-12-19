@@ -80,13 +80,14 @@ outputs\启动 Game Foundry.exe
 
 - G2 通过进入 G3 后，Production Room 启动 Alpha 周期，建立 Beta 风险测试与占位替换台账。
 - **WorkOrder** 必须包含目标、允许写入范围、可观察验收和自治策略；当前 worker 写入范围固定为 `game/`，凭据与目录外路径被拒绝。
-- Worker 通过配置的 AI 入口生成结构化文件包，只能写本工作单 staging；每个文件写入都经 `fs.write` Capability Grant 且绑定内容摘要。
+- 模型入口先返回 Schema 校验的结构化文件包；真正落盘的 Worker 在零能力 Windows AppContainer 中运行，只能看到临时配置目录，不能读取用户秘密、越界写文件或访问网络。
+- 沙箱退出后，Host 只回传普通文件；平台核对回执、逐文件摘要和未批准文件清单，再经 `fs.write` Capability Grant 写入正式 staging。
 - Integrator 在上一构建副本上叠加交付，候选目录通过 `git.write` Grant 形成；不直接修改已合入构建。
 - 独立 Verifier 重新计算完整文件 manifest/tree SHA-256，并用受限、无 Shell 的 Command Broker 运行 Godot 4 无头启动；脚本解析错误、非零退出、超时或越界文件都会拒绝构建。
 - 只有 Verifier 通过的候选才原子改名进入不可变 `production/builds/<buildId>/`，成为 Alpha 当前主构建，并生成新的技术证据。
 - 失败或恶意路径只留在 rejected／失败记录，不增加构建编号，不改变 Alpha 当前构建。
 - Alpha 冻结要求至少一个通过验证的整合构建、没有 queued/running 工作单、Beta 风险测试非空、占位均有替换方案与日期；冻结后项目阶段进入 G4，不再接收新工作单。
-- 当前 Worker 是结构化文件包模式，可使用本地确定性样例、OpenAI 兼容 API、Codex CLI 或 Claude Code；本地 CLI 子进程环境已按白名单清理，不继承 API Key。Windows 低权限 OS 沙箱仍是后续安全加固项。
+- 当前模型入口可使用本地确定性样例、OpenAI 兼容 API、Codex CLI 或 Claude Code；模型调用与隔离落盘 Worker 分离。沙箱 Worker 不继承 API Key；超时由 Job Object 终止整棵进程树并删除临时 AppContainer profile。
 
 ### G4 Beta 验收与唯一 RC 冻结
 
@@ -248,6 +249,7 @@ pnpm run m0:godot         # 真实 Godot 无头基线
 pnpm run m0:gdunit        # 真实 GdUnit4 6.2.3 无头测试
 pnpm run m0:window        # 真实 Windows 渲染、脚本输入、截屏、录屏、性能和存档
 pnpm run m0:export        # 真实 Windows 导出、干净目录启动、核心路径与退出
+pnpm run m0:sandbox       # 真实 AppContainer：禁秘密读取、越界写入、网络与进程树逃逸
 pnpm run m0:itch          # 人工配置凭据/目标后显式执行真实 unlisted itch 发布 Spike
 
 pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
@@ -271,10 +273,10 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 ### 当前 M0 与能力边界
 
 - 已打通 R0 → G6 全阶段控制面并由 63 项自动测试与 10 套浏览器回归验证。
-- Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export` 全部真实通过。
+- Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
-- Windows 低权限 OS 沙箱／默认无外网 Worker 尚未验证；Git worktree 不是安全沙箱。
+- Worker OS 隔离已实测：AppContainer SID、0 capabilities、无网络能力、目录外读写被拒绝、API Key 未继承，超时后父子进程均终止、临时 profile 被清理。
 - 外部美术／音频自动生产、自动商店截图／视频、带凭据的线上反馈连接器与多 Worker 扩容仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
@@ -371,12 +373,13 @@ pnpm run dev:server
 - After G2 advances to G3, Production Room starts the Alpha cycle and creates the Beta risk-test and placeholder replacement lists.
 - A **WorkOrder** carries an objective, observable acceptance and autonomy policy. Worker writes are restricted to `game/`; credentials and parent-directory escapes are rejected.
 - The configured AI provider returns a structured file bundle that can only be written into the work order staging directory. Every `fs.write` is authorized through a Capability Grant bound to the content digest.
+- The model call and file-materializing Worker are separate roles. The Worker runs in a zero-capability Windows AppContainer; it cannot read user secrets, write outside its isolated directory or access the network. The trusted host copies back regular files only, and the platform verifies receipt, per-file digests and the unexpected-file list before canonical staged writes.
 - Integrator overlays the staged files onto a copy of the previous build through a scoped `git.write` Grant; the existing integrated build is never modified in place.
 - An independent Verifier recomputes the complete manifest/tree SHA-256 and runs Godot 4 headless through the shell-free Command Broker. Script errors, non-zero exit, timeout or out-of-scope files reject the candidate.
 - Only a passing candidate is atomically renamed into immutable `production/builds/<buildId>/`, becomes the Alpha main build and emits fresh technical evidence.
 - Rejected or malicious candidates never increment the integrated build count or replace the Alpha main build.
 - Alpha freeze requires at least one verified integrated build, no queued/running work orders, non-empty Beta risk tests and every placeholder carrying a replacement plan and due date. Freezing advances the project to G4 and closes new work orders.
-- The Worker uses a structured file-bundle mode with local deterministic output, OpenAI-compatible API, Codex CLI or Claude Code. Local CLI subprocesses inherit only an allowlisted environment, never API keys. Low-privilege Windows OS sandboxing remains a future hardening item.
+- Model providers may be local deterministic output, an OpenAI-compatible API, Codex CLI or Claude Code; they do not receive the sandbox's filesystem or network authority. The AppContainer Worker never inherits API keys. A Job Object terminates the whole process tree on timeout and the ephemeral AppContainer profile is deleted.
 
 ### G4 Beta acceptance and unique RC freeze
 
@@ -473,6 +476,7 @@ pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
+pnpm run m0:sandbox
 ```
 
 The current automated suite has 63 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
@@ -481,7 +485,7 @@ The current automated suite has 63 passing tests. Ten isolated browser smokes co
 
 - The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
 - External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
-- OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.
+- OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
 - External art/audio generation, automated store screenshot/video production, multi-Worker scaling and credentialed live-feedback connectors remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.

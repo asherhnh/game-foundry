@@ -24,6 +24,7 @@ export function evaluateM0(input: {
   window: M0Evidence;
   exportEvidence: M0Evidence;
   itchPublish?: M0Evidence;
+  workerIsolation?: M0Evidence;
 }): { spike: "M0"; overall: "passed" | "blocked"; checks: M0Check[]; note: string } {
   const { godot, itch } = input;
   const bound = (evidence: M0Evidence) =>
@@ -79,9 +80,11 @@ export function evaluateM0(input: {
     },
     {
       id: "worker-os-isolation",
-      status: "blocked",
+      status: input.workerIsolation?.status === "passed" ? "passed" : "blocked",
       detail:
-        "Command Broker/path jail is implemented and tested; low-privilege Windows OS sandbox and default-no-network enforcement still require verification."
+        input.workerIsolation?.status === "passed"
+          ? "Real Windows AppContainer Worker: zero capabilities, secret read denied, outside write denied, loopback network denied, no inherited API key, Job Object timeout killed the process tree."
+          : "Run `pnpm run m0:sandbox`; in-process path checks alone cannot satisfy the OS isolation boundary."
     },
     {
       id: "job-recovery-kernel",

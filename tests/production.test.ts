@@ -131,6 +131,21 @@ test("G3 production runs WorkOrder through scoped Worker, independent Verifier, 
     assert.ok(grants.some((grant) => grant.action === "tests.run" && grant.usedCount === 1));
     const job = runtime.jobs.list(project.id).find((item) => item.state === "succeeded");
     assert.ok(job);
+    const workerPolicy = runtime.database.db
+      .prepare("SELECT tools_policy_json FROM agent_runs WHERE project_id = ? AND role = 'WORKER' AND status = 'succeeded'")
+      .get(project.id) as { tools_policy_json: string };
+    const policy = JSON.parse(workerPolicy.tools_policy_json) as {
+      osSandbox: string;
+      sandboxAttestation: { appContainerSid: string; capabilityCount: number; networkCapabilities: string };
+    };
+    assert.equal(policy.osSandbox, "windows-appcontainer");
+    assert.match(policy.sandboxAttestation.appContainerSid, /^S-1-15-2-/);
+    assert.equal(policy.sandboxAttestation.capabilityCount, 0);
+    assert.equal(policy.sandboxAttestation.networkCapabilities, "none");
+    assert.equal(
+      existsSync(path.join(project.workspacePath!, "production", "work-orders", integrated.id, "sandbox", "worker-receipt.json")),
+      true
+    );
 
     assert.ok(produced.freezeBlockers.length === 0);
     const g3BeforeFreeze = runtime.evidence.gates(project.id).find((gate) => gate.gate === "G3")!;
