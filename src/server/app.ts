@@ -845,6 +845,14 @@ async function handleApi(
     return;
   }
 
+  if (url.pathname === "/api/online/feedback/sync-external" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const synced = await runtime.online.syncExternalFeedback(targetProject);
+    sendJson(response, 200, { online: synced.state, imported: synced.imported, skipped: synced.skipped, received: synced.received, gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
   if (url.pathname === "/api/online/feedback/triage" && request.method === "POST") {
     const body = await readJson<{ projectId?: string; feedbackId?: string; decision?: "accepted" | "deferred" | "rejected" | "needs_evidence"; category?: "defect" | "feature_request" | "balance" | "narrative" | "performance" | "other"; severity?: "S1" | "S2" | "S3" | "S4"; note?: string }>(request);
     if (!body.feedbackId || !body.decision || !body.category || !body.severity) throw new Error("feedbackId, decision, category and severity are required.");

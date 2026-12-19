@@ -90,6 +90,14 @@ export type OnlineState = {
   observations: ReleaseObservation[];
   observationVerified: boolean;
   blockers: string[];
+  connector: FeedbackConnectorStatus;
+};
+
+export type FeedbackConnectorStatus = {
+  configured: boolean;
+  endpoint: string | null;
+  source: FeedbackSource;
+  detail: string;
 };
 
 type FeedbackRow = {
@@ -115,6 +123,7 @@ type HotfixRow = { id: string; project_id: string; incident_id: string; base_rel
 type ObservationRow = { id: string; project_id: string; release_id: string; status: ReleaseObservation["status"]; window_hours: number; summary: string; started_at: string; ends_at: string; closed_at: string | null; outcome: ReleaseObservation["outcome"] };
 
 const EMERGENCY_TRIGGERS: IncidentTrigger[] = ["data_loss", "security", "privacy", "payment_error", "player_harm", "crash"];
+const FEEDBACK_SOURCES: FeedbackSource[] = ["store", "community", "defect", "creator", "telemetry", "player_note"];
 const AUTO_HOTFIX_SCOPE: Record<IncidentTrigger, string | null> = {
   crash: "阻断启动/崩溃修复",
   data_loss: "数据损坏修复",
@@ -142,6 +151,21 @@ function mapFeedback(row: FeedbackRow): OnlineFeedback {
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
+}
+
+function connectorConfiguration(): { endpoint: string; token: string; source: FeedbackSource } | null {
+  const rawUrl = process.env.FOUNDRY_FEEDBACK_URL?.trim();
+  const token = process.env.FOUNDRY_FEEDBACK_TOKEN?.trim();
+  const sourceRaw = process.env.FOUNDRY_FEEDBACK_SOURCE?.trim() || "community";
+  if (!rawUrl || !token || !FEEDBACK_SOURCES.includes(sourceRaw as FeedbackSource)) return null;
+  try {
+    const url = new URL(rawUrl);
+    const loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(url.hostname);
+    if (url.username || url.password || (url.protocol !== "https:" && !(loopback && url.protocol === "http:"))) return null;
+    return { endpoint: url.toString(), token, source: sourceRaw as FeedbackSource };
+  } catch {
+    return null;
+  }
 }
 
 export class OnlineService {
@@ -232,6 +256,7 @@ export class OnlineService {
     const unresolved = incidents.filter((item) => item.releaseId === current?.id && ["open", "needs_user"].includes(item.status));
     if (unresolved.length) blockers.push(`未处置关键事件：${unresolved.map((item) => item.title).join("、")}。`);
     const observationVerified = Boolean(current && this.observationPassed(projectId, current.id));
+    const connector = connectorConfiguration();
     return {
       tracked,
       currentRelease: current,
@@ -242,7 +267,20 @@ export class OnlineService {
       hotfixes: this.hotfixes(projectId),
       observations: this.observations(projectId),
       observationVerified,
-      blockers
+      blockers,
+      connector: connector
+        ? {
+            configured: true,
+            endpoint: `${new URL(connector.endpoint).origin}${new URL(connector.endpoint).pathname}`,
+            source: connector.source,
+            detail: "外部反馈连接器已配置；token 仅从环境变量读取，不进入前端、审计或错误文本。"
+          }
+        : {
+            configured: false,
+            endpoint: null,
+            source: "community",
+            detail: "未配置 FOUNDRY_FEEDBACK_URL 与 FOUNDRY_FEEDBACK_TOKEN；支持 HTTPS，或 localhost HTTP 测试端点。"
+          }
     };
   }
 
@@ -313,6 +351,76 @@ export class OnlineService {
     }
     const after = this.feedback(projectId).length;
     return { state: this.stateFor(projectId), imported: after - before, skipped: Math.max(0, processed - (after - before)) };
+  }
+
+  async syncExternalFeedback(projectId: string): Promise<{ state: OnlineState; imported: number; skipped: number; received: number }> {
+    const current = this.currentRelease(projectId);
+    if (!current) throw new Error("只有存在已核对发布版本的项目可以拉取外部反馈。");
+    const config = connectorConfiguration();
+    if (!config) throw new Error("外部反馈连接器未配置或配置无效：需要 FOUNDRY_FEEDBACK_URL 与 FOUNDRY_FEEDBACK_TOKEN。");
+    let response: Response;
+    try {
+      response = await fetch(config.endpoint, {
+        method: "GET",
+        redirect: "error",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${config.token}`,
+          "user-agent": "GameFoundry-FeedbackConnector/1"
+        },
+        signal: AbortSignal.timeout(20_000)
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "Error";
+      throw new Error(`外部反馈连接请求失败（${name}）；未自动重试，token 未写入日志。`);
+    }
+    if (!response.ok) throw new Error(`外部反馈连接器返回 HTTP ${response.status}；token 未写入日志。`);
+    const raw = Buffer.from(await response.arrayBuffer());
+    if (raw.length > 2 * 1024 * 1024) throw new Error("外部反馈响应超过 2 MiB 上限。");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString("utf8"));
+    } catch {
+      throw new Error("外部反馈响应不是有效 JSON。");
+    }
+    const items = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { items?: unknown }).items)
+        ? (parsed as { items: unknown[] }).items
+        : null;
+    if (!items) throw new Error("外部反馈响应必须是数组或 { items: [] }。");
+    const before = this.feedback(projectId).length;
+    let processed = 0;
+    for (const item of items.slice(0, 200)) {
+      if (!item || typeof item !== "object") continue;
+      const rawItem = item as Record<string, unknown>;
+      if (typeof rawItem.summary !== "string" || !rawItem.summary.trim()) continue;
+      const source = typeof rawItem.source === "string" && FEEDBACK_SOURCES.includes(rawItem.source as FeedbackSource)
+        ? (rawItem.source as FeedbackSource)
+        : config.source;
+      this.addFeedback(projectId, {
+        source,
+        summary: rawItem.summary,
+        detail: typeof rawItem.detail === "string" ? rawItem.detail : "",
+        evidenceUri: typeof rawItem.evidenceUri === "string" ? rawItem.evidenceUri : "",
+        reporter: typeof rawItem.reporter === "string" ? rawItem.reporter : "",
+        affectedVersion: typeof rawItem.affectedVersion === "string" ? rawItem.affectedVersion : ""
+      });
+      processed += 1;
+    }
+    const after = this.feedback(projectId).length;
+    const imported = after - before;
+    const safeEndpoint = `${new URL(config.endpoint).origin}${new URL(config.endpoint).pathname}`;
+    this.graph.appendAudit(
+      projectId,
+      this.graph.getProject(projectId).revision,
+      "Worker AI",
+      "online.feedback.sync_external",
+      safeEndpoint,
+      { received: items.length, processed, imported, skipped: Math.max(0, processed - imported) },
+      nowIso()
+    );
+    return { state: this.stateFor(projectId), imported, skipped: Math.max(0, processed - imported), received: items.length };
   }
 
   triageFeedback(

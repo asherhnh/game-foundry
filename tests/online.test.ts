@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -140,6 +141,87 @@ test("G6 deduplicates feedback, creates falsifiable iteration, auto-rolls back c
     assert.equal(online.observationVerified, true);
     assert.equal(runtime.evidence.gates(project.id).find((gate) => gate.gate === "G6")?.status, "passed");
   } finally {
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("G6 external feedback connector requires a bearer token, deduplicates real HTTP items and never persists the secret", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-online-connector-"));
+  const toolkit = new FakeReleaseToolkit();
+  const runtime = createFoundry(root, { seed: false, productionWorker: worker, releaseToolkit: toolkit });
+  const token = "connector-secret-token-9472";
+  const items = [
+    { source: "store", summary: "第一次攻击反馈不够明显", detail: "两名玩家没有注意到命中停顿", reporter: "r1" },
+    { source: "community", summary: "暂停菜单的字太小", detail: "1280x720 窗口", reporter: "r2" },
+    { source: "store", summary: "第一次攻击反馈不够明显", detail: "两名玩家没有注意到命中停顿", reporter: "r1" }
+  ];
+  const server = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ items }));
+  });
+  const previous = {
+    url: process.env.FOUNDRY_FEEDBACK_URL,
+    token: process.env.FOUNDRY_FEEDBACK_TOKEN,
+    source: process.env.FOUNDRY_FEEDBACK_SOURCE
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new Error("Feedback connector fixture did not bind.");
+    delete process.env.FOUNDRY_FEEDBACK_URL;
+    delete process.env.FOUNDRY_FEEDBACK_TOKEN;
+    delete process.env.FOUNDRY_FEEDBACK_SOURCE;
+    const project = await preparePublished(runtime);
+    await publishVersion(runtime, project.id, "v0.1.0");
+    assert.equal(runtime.online.stateFor(project.id).connector.configured, false);
+    await assert.rejects(() => runtime.online.syncExternalFeedback(project.id), /未配置/);
+
+    process.env.FOUNDRY_FEEDBACK_URL = `http://127.0.0.1:${address.port}/reviews?api_key=query-secret`;
+    process.env.FOUNDRY_FEEDBACK_TOKEN = token;
+    process.env.FOUNDRY_FEEDBACK_SOURCE = "store";
+    const status = runtime.online.stateFor(project.id);
+    assert.equal(status.connector.configured, true);
+    assert.equal(status.connector.endpoint, `http://127.0.0.1:${address.port}/reviews`);
+    assert.equal(JSON.stringify(status).includes(token), false);
+    assert.equal(JSON.stringify(status).includes("query-secret"), false);
+
+    const first = await runtime.online.syncExternalFeedback(project.id);
+    assert.equal(first.received, 3);
+    assert.equal(first.imported, 2);
+    assert.equal(first.skipped, 1);
+    assert.equal(first.state.feedback.length, 2);
+    assert.ok(first.state.feedback.some((item) => item.source === "community" && item.summary === "暂停菜单的字太小"));
+    const second = await runtime.online.syncExternalFeedback(project.id);
+    assert.equal(second.imported, 0);
+    assert.equal(second.skipped, 3);
+    const audit = runtime.graph.getAudit(project.id, 50);
+    assert.equal(JSON.stringify(audit).includes(token), false);
+    assert.equal(JSON.stringify(audit).includes("query-secret"), false);
+    const syncAudit = audit.find((item) => item.command === "online.feedback.sync_external");
+    assert.equal(syncAudit?.target, `http://127.0.0.1:${address.port}/reviews`);
+
+    process.env.FOUNDRY_FEEDBACK_TOKEN = "wrong-secret-value";
+    await assert.rejects(
+      () => runtime.online.syncExternalFeedback(project.id),
+      (error: unknown) => error instanceof Error && /HTTP 401/.test(error.message) && !error.message.includes("wrong-secret-value")
+    );
+  } finally {
+    for (const [key, value] of [
+      ["FOUNDRY_FEEDBACK_URL", previous.url],
+      ["FOUNDRY_FEEDBACK_TOKEN", previous.token],
+      ["FOUNDRY_FEEDBACK_SOURCE", previous.source]
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     runtime.database.close();
     rmSync(root, { recursive: true, force: true });
   }

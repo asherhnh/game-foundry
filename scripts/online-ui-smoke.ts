@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,7 +40,26 @@ cpSync(path.join(projectRoot, "dist"), path.join(tempRoot, "dist"), { recursive:
 let runtime: FoundryRuntime | null = null;
 let server: ReturnType<typeof createFoundryServer>["server"] | null = null;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
+let connectorServer: ReturnType<typeof createServer> | null = null;
 try {
+  connectorServer = createServer((request, response) => {
+    if (request.headers.authorization !== "Bearer online-ui-connector-token") {
+      response.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      items: [{ source: "community", summary: "外部连接器：窗口缩放后按钮错位", detail: "玩家截图显示右侧被裁切", reporter: "external-1" }]
+    }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    connectorServer!.once("error", reject);
+    connectorServer!.listen(0, "127.0.0.1", resolve);
+  });
+  const connectorAddress = connectorServer.address();
+  if (!connectorAddress || typeof connectorAddress !== "object") throw new Error("Connector fixture did not bind.");
+  process.env.FOUNDRY_FEEDBACK_URL = `http://127.0.0.1:${connectorAddress.port}/feedback`;
+  process.env.FOUNDRY_FEEDBACK_TOKEN = "online-ui-connector-token";
+  process.env.FOUNDRY_FEEDBACK_SOURCE = "community";
   const toolkit = new FakeReleaseToolkit();
   runtime = createFoundry(tempRoot, { seed: false, productionWorker: worker, releaseToolkit: toolkit });
   const project = runtime.graph.createProject("G6 线上界面验收", undefined, { description: "反馈、事件、观察窗口与回退" });
@@ -70,6 +90,11 @@ try {
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Online Room" }).waitFor();
+  await page.getByRole("button", { name: "拉取外部反馈" }).click();
+  await page.getByText("外部反馈拉取完成：收到 1，新增 1，去重/跳过 0。", { exact: true }).waitFor();
+  if (!runtime.online.stateFor(project.id).feedback.some((item) => item.summary.includes("外部连接器"))) {
+    throw new Error("External feedback connector did not import the HTTP fixture item.");
+  }
   await page.getByLabel("反馈来源", { exact: true }).selectOption("community");
   await page.getByLabel("反馈摘要").fill("释放后的动作看不清");
   await page.getByLabel("反馈细节").fill("两次复现，不知道何时能再次操作");
@@ -110,7 +135,10 @@ try {
   await page.setViewportSize({ width: 1100, height: 820 }); await page.reload({ waitUntil: "domcontentloaded" }); await page.getByRole("heading", { name: "Online Room" }).waitFor();
   const laptop = await inspect(); if (laptop.minimumFont < 12 || laptop.horizontalOverflow > 2) throw new Error(`Laptop Online layout invalid: ${JSON.stringify(laptop)}`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
-  process.stdout.write(`${JSON.stringify({ ok: true, feedbackRegistered: true, acceptedFeedbackCreatedFalsifiableQuestion: true, directorHandoffWorked: true, criticalDataLossIncidentRolledBack: true, restoredChannel: "v0.1.0", observationWindowClosedPassed: true, g6GatePassed: true, minimumVisibleFontPx: desktop.minimumFont, laptopOverflowPx: laptop.horizontalOverflow }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, externalFeedbackSynced: true, feedbackRegistered: true, acceptedFeedbackCreatedFalsifiableQuestion: true, directorHandoffWorked: true, criticalDataLossIncidentRolledBack: true, restoredChannel: "v0.1.0", observationWindowClosedPassed: true, g6GatePassed: true, minimumVisibleFontPx: desktop.minimumFont, laptopOverflowPx: laptop.horizontalOverflow }, null, 2)}\n`);
 } finally {
-  if (browser) await browser.close(); if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve())); runtime?.database.close(); rmSync(tempRoot, { recursive: true, force: true });
+  delete process.env.FOUNDRY_FEEDBACK_URL;
+  delete process.env.FOUNDRY_FEEDBACK_TOKEN;
+  delete process.env.FOUNDRY_FEEDBACK_SOURCE;
+  if (browser) await browser.close(); if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve())); if (connectorServer?.listening) await new Promise<void>((resolve) => connectorServer!.close(() => resolve())); runtime?.database.close(); rmSync(tempRoot, { recursive: true, force: true });
 }

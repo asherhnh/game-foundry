@@ -1245,12 +1245,14 @@ nav { display: grid; gap: 5px; }
 .online-section-title svg { grid-row: span 2; color: #e49b72; }
 .online-section-title strong { font-size: 14px; }
 .online-section-title small { color: #89958b; font-size: 12px; }
+.online-section-title > .online-feedback-actions { display: flex; grid-template-columns: none; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+.online-connector-note { display: block; margin: -3px 0 9px; color: #829087; font-size: 12px; line-height: 1.4; }
 .online-inline, .online-feedback-form, .online-incident-form { display: grid; grid-template-columns: 100px minmax(0,1fr) auto; gap: 7px; }
 .online-feedback-form { grid-template-columns: 125px 1.1fr 1.3fr 130px auto; }
 .online-incident-form { grid-template-columns: 1.2fr 150px 1fr auto; }
 .online-inline input, .online-feedback-form input, .online-feedback-form select, .online-incident-form input, .online-incident-form select, .online-triage input, .online-triage select, .online-observe-watch textarea { width: 100%; border: 1px solid #3f4c42; border-radius: 6px; background: #0f1410; color: #dfe4da; padding: 7px 8px; font-size: 12px; outline: 0; }
 .online-inline button, .online-feedback-form button, .online-incident-form button, .online-import, .online-triage button, .online-incident-actions button, .online-hotfix-line button, .online-observe-watch button, .online-iterations button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #47584b; border-radius: 6px; background: #202921; color: #bed0c0; padding: 7px 9px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-.online-inline button:disabled, .online-feedback-form button:disabled, .online-incident-form button:disabled, .online-triage button:disabled, .online-incident-actions button:disabled, .online-observe-watch button:disabled { opacity: .4; cursor: default; }
+.online-inline button:disabled, .online-feedback-form button:disabled, .online-incident-form button:disabled, .online-import:disabled, .online-triage button:disabled, .online-incident-actions button:disabled, .online-observe-watch button:disabled { opacity: .4; cursor: default; }
 .online-two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .online-feedback-list, .online-incident-list { display: grid; gap: 7px; margin-top: 10px; max-height: 430px; overflow-y: auto; }
 .online-feedback-list article, .online-incident-list article { border: 1px solid #303a32; border-radius: 7px; background: #141915; padding: 9px; }

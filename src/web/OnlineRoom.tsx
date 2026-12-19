@@ -36,6 +36,7 @@ export type OnlineState = {
   observations: Array<{ id: string; releaseId: string; status: string; windowHours: number; summary: string; startedAt: string; endsAt: string; outcome: string | null }>;
   observationVerified: boolean;
   blockers: string[];
+  connector: { configured: boolean; endpoint: string | null; source: string; detail: string };
 };
 type Gate = { gate: string; status: string; blockers: Array<{ code: string; title: string; message: string }> };
 type Props = {
@@ -120,6 +121,20 @@ export function OnlineRoom({ projectId, isSample, online, gates, api, refresh, s
     }
   }
 
+  async function syncExternalFeedback() {
+    const result = await api<{ imported: number; skipped: number; received: number }>("/api/online/feedback/sync-external", {
+      method: "POST",
+      body: JSON.stringify({ projectId })
+    }).catch((error) => {
+      setError(error instanceof Error ? error.message : String(error));
+      return null;
+    });
+    if (result) {
+      await refresh(projectId);
+      setMessage(`外部反馈拉取完成：收到 ${result.received}，新增 ${result.imported}，去重/跳过 ${result.skipped}。`);
+    }
+  }
+
   async function triage(feedback: OnlineFeedback, decision: "accepted" | "deferred" | "rejected" | "needs_evidence") {
     const draft = triageDrafts[feedback.id] ?? { category: feedback.category ?? "defect", severity: feedback.severity ?? "S3", note: feedback.triageNote };
     await act("/api/online/feedback/triage", { method: "POST", body: JSON.stringify({ projectId, feedbackId: feedback.id, decision, ...draft }) }, decision === "accepted" ? "反馈已接受并转成可证伪问题。" : "反馈分诊决定已记录。");
@@ -181,7 +196,8 @@ export function OnlineRoom({ projectId, isSample, online, gates, api, refresh, s
 
             <div className="online-two-columns">
               <section className="online-section">
-                <div className="online-section-title"><div><MessageSquareText size={18} /><strong>02 · 反馈收件与分诊</strong><small>{online.feedback.length} 条</small></div><button className="online-import" disabled={working} onClick={() => void importInbox()}><Inbox size={14} />导入 feedback/inbox.json</button></div>
+                <div className="online-section-title"><div><MessageSquareText size={18} /><strong>02 · 反馈收件与分诊</strong><small>{online.feedback.length} 条</small></div><div className="online-feedback-actions"><button className="online-import" disabled={working} onClick={() => void importInbox()}><Inbox size={14} />导入 feedback/inbox.json</button><button className="online-import" disabled={working || !online.connector.configured} title={online.connector.detail} onClick={() => void syncExternalFeedback()}><Inbox size={14} />{online.connector.configured ? "拉取外部反馈" : "外部反馈未配置"}</button></div></div>
+                <small className="online-connector-note">{online.connector.detail}</small>
                 <div className="online-feedback-form"><select aria-label="反馈来源" value={feedbackSource} onChange={(event) => setFeedbackSource(event.target.value)}><option value="community">社区</option><option value="store">商店</option><option value="defect">缺陷入口</option><option value="creator">创作者</option><option value="telemetry">遥测（已告知）</option><option value="player_note">玩家描述</option></select><input aria-label="反馈摘要" value={feedbackSummary} onChange={(event) => setFeedbackSummary(event.target.value)} placeholder="只写会影响下一决定的事实" /><input aria-label="反馈细节" value={feedbackDetail} onChange={(event) => setFeedbackDetail(event.target.value)} placeholder="复现、原话或证据位置" /><input aria-label="反馈来源标识" value={feedbackReporter} onChange={(event) => setFeedbackReporter(event.target.value)} placeholder="匿名标识（可选）" /><button disabled={working || !feedbackSummary.trim()} onClick={() => void addFeedback()}>登记反馈</button></div>
                 <div className="online-feedback-list">
                   {online.feedback.length ? online.feedback.slice(0, 20).map((feedback) => {

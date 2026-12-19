@@ -122,6 +122,7 @@ outputs\启动 Game Foundry.exe
 
 - 已核对发布进入 G6 后，**Online Room** 接收社区、商店、缺陷、创作者、已告知遥测和玩家描述；相同来源、摘要、细节、报告人自动去重。
 - 也支持把 JSON 数组放入项目 `feedback/inbox.json` 后由平台导入。
+- 支持带凭据的外部反馈连接器：配置 `FOUNDRY_FEEDBACK_URL`、`FOUNDRY_FEEDBACK_TOKEN` 与可选 `FOUNDRY_FEEDBACK_SOURCE`。平台用 Bearer token 拉取数组或 `{items:[]}`，只允许 HTTPS 或 localhost HTTP，拒绝重定向、响应超过 2 MiB、未知来源项与无效 JSON；token 不进入前端状态、审计、目标地址或错误文本，URL 查询串也不落审计。拉取项进入同一去重、分诊与 Director 闭环。
 - 每条反馈必须分诊为接受、暂缓、拒绝或补证据；接受会生成一个可证伪问题，并可交给 Director Studio 进入下一轮设计，而不是制作虚荣报表。
 - S1/S2 关键事件分轨：数据丢失、安全、隐私、付费错误、玩家伤害、启动崩溃。优先自动回退到上一已核对发布版本；无法回退时标 needs_user，不扩权、不加功能。
 - 只有当前 GO 的窄允许清单内的“阻断启动/崩溃修复”和“数据损坏修复”可生成自动窄热修；其他范围会拒绝。
@@ -244,7 +245,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 66 项自动测试
+pnpm test                 # 当前 67 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -275,7 +276,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 66 项自动测试与 10 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 67 项自动测试与 10 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -412,6 +413,7 @@ pnpm run dev:server
 
 - After a verified publish enters G6, **Online Room** accepts store, community, defect, creator, informed telemetry and player-note feedback; identical source/summary/detail/reporter entries are deduplicated.
 - A JSON array in `<workspace>/feedback/inbox.json` can be imported by the platform.
+- A credentialed external feedback connector is available through `FOUNDRY_FEEDBACK_URL`, `FOUNDRY_FEEDBACK_TOKEN` and optional `FOUNDRY_FEEDBACK_SOURCE`. It fetches an array or `{items:[]}` with a Bearer token, allows HTTPS or localhost HTTP only, rejects redirects and responses over 2 MiB, and sends fetched items into the same dedupe/triage/Director loop. The token never enters browser state, audit, target URLs or error text; URL query strings are not audited.
 - Every feedback item must be triaged as accepted/deferred/rejected/needs evidence. Accepted feedback produces a falsifiable question and can be handed to Director Studio for the next iteration instead of a vanity report.
 - S1/S2 incidents cover data loss, security, privacy, payment error, player harm and crash. Automatic stop-loss first rolls back to the previous channel-verified release; when impossible it becomes needs_user without expanding authority.
 - Only “blocking start-up/crash fix” and “data-corruption fix” inside the current GO hotfix allowlist can become an automatic narrow hotfix; other scopes are rejected.
@@ -485,14 +487,14 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 66 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 67 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
 - The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
-- External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
+- External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. A generic credentialed JSON feedback connector is implemented and tested against a real local HTTP fixture; no vendor-specific store/community account is configured here.
 - OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
-- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, real store screenshot/video capture from the current Alpha build, external AI asset inbox/screening/human acceptance, and a replaceable external AI Provider adapter protocol are implemented. No real Provider is configured here, so model generation itself remains unverified. Distributed scheduling/elastic scaling and credentialed live-feedback connectors remain future work.
+- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, real store screenshot/video capture from the current Alpha build, external AI asset inbox/screening/human acceptance, a replaceable external AI Provider adapter protocol, and a credentialed JSON feedback connector are implemented. No real media Provider or vendor-specific feedback account is configured here, so those external integrations remain unverified beyond local fixtures. Distributed scheduling/elastic scaling remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
 
