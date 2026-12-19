@@ -308,6 +308,46 @@ test("G2 vertical slice passes only with frozen contract, platform checks, echo,
   }
 });
 
+test("main-line patch preview keeps tracked slice context and ignores scenario-only evidence", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-slice-preview-"));
+  const runtime = createFoundry(root, { seed: false, researchConnector });
+  try {
+    const { project } = await prepareG1(runtime, "G2 预览上下文测试");
+    runtime.slices.startG2(project.id);
+    const state = runtime.graph.getState(project.id);
+    runtime.evidence.attach(project.id, {
+      id: "ev:scenario-only-preview",
+      scenarioId: "scenario:foreign",
+      graphRevision: state.project.revision,
+      kind: "technical",
+      status: "passed",
+      subjectIds: ["mechanic:main"],
+      dependencyIds: ["mechanic:main"],
+      environmentDigest: "scenario-only",
+      artifactUri: "cas://scenario-only",
+      artifactSha256: "e".repeat(64),
+      report: { summary: "scenario-only evidence" }
+    });
+    const before = runtime.evidence.gates(project.id).find((gate) => gate.gate === "G2");
+    assert.equal(before?.status, "blocked");
+    const preview = runtime.iterations.previewPatchImpact(project.id, {
+      id: "patch:preview-context",
+      baseRevision: state.project.revision,
+      title: "修改主机制数据",
+      rationale: "验证预览不会丢失已启动但未完成的 G2 上下文。",
+      confidence: 0.8,
+      assumptions: [],
+      operations: [{ kind: "update_node", id: "mechanic:main", data: { tension: "更紧的窗口" } }]
+    });
+    assert.equal(preview.impact.gateAfter.G2, "blocked");
+    assert.equal(preview.impact.changedGates.includes("G2"), false);
+    assert.equal(preview.impact.invalidatedEvidence.includes("ev:scenario-only-preview"), false);
+  } finally {
+    runtime.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("capacity forecast enforces measured unit costs, buffers and three-point ordering", () => {
   assert.equal(
     computeCapacityForecast({

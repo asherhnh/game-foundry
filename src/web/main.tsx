@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { PlayerRunner } from "./PlayerRunner";
 import "./styles.css";
+import "./impact-map.css";
 
 const playerMode = new URLSearchParams(window.location.search).get("player") === "1";
 const playerTicket = playerMode

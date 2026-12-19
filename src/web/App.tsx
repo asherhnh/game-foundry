@@ -7,6 +7,8 @@ import { BetaRoom, type BetaState } from "./BetaRoom";
 import type { AssetCandidate, AssetProviderDoctor } from "./AssetIntakePanel";
 import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
 import { OnlineRoom, type OnlineState } from "./OnlineRoom";
+import { LocalImpactMap } from "./LocalImpactMap";
+import type { ImpactReport } from "./impact-map-model";
 import {
   Activity,
   Archive,
@@ -31,7 +33,6 @@ import {
   Hammer,
   MessageSquareText,
   PackageCheck,
-  PanelRightOpen,
   Pencil,
   Play,
   Plus,
@@ -84,7 +85,11 @@ type Evidence = {
   kind: string;
   status: string;
   fresh: boolean;
+  subjectIds?: string[];
+  dependencyIds?: string[];
+  dependencyDigest?: string;
   artifactUri: string;
+  artifactSha256?: string;
   report: Record<string, unknown>;
 };
 type Observation = {
@@ -596,38 +601,6 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
 
-const typeLabel: Record<string, string> = {
-  charter: "CHARTER",
-  promise: "PROMISE",
-  pillar: "PILLAR",
-  loop: "CORE LOOP",
-  mechanic: "MECHANIC",
-  system: "SYSTEM",
-  constraint: "CONSTRAINT",
-  assumption: "ASSUMPTION",
-  experiment: "EXPERIMENT",
-  evidence: "EVIDENCE",
-  decision: "DECISION",
-  artifact: "ARTIFACT"
-};
-
-const positions: Record<string, { x: number; y: number }> = {
-  "charter:ember": { x: 8, y: 8 },
-  "promise:risk": { x: 178, y: 8 },
-  "pillar:heat": { x: 348, y: 8 },
-  "constraint:scope": { x: 8, y: 107 },
-  "loop:arena": { x: 178, y: 107 },
-  "assumption:retry": { x: 348, y: 107 },
-  "mechanic:overheat": { x: 8, y: 207 },
-  "mechanic:dash": { x: 178, y: 207 },
-  "system:enemies": { x: 348, y: 207 },
-  "experiment:heat": { x: 178, y: 305 }
-};
-
-function positionFor(node: Node, index: number): { x: number; y: number } {
-  return positions[node.id] ?? { x: 8 + ((index * 170) % 340), y: 340 + Math.floor(index / 4) * 76 };
-}
-
 function displayDate(value: unknown): string {
   if (typeof value !== "string") return "—";
   const date = new Date(value);
@@ -726,6 +699,8 @@ export function App() {
   ]);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [impactReport, setImpactReport] = useState<ImpactReport | null>(null);
+  const [impactExpanded, setImpactExpanded] = useState(false);
   const [proposalPrompt, setProposalPrompt] = useState("");
   const [layerPrompt, setLayerPrompt] = useState("");
   const [previewFindings, setPreviewFindings] = useState<Finding[]>([]);
@@ -754,6 +729,9 @@ export function App() {
   useEffect(() => {
     if (proposal) setInspectorOpen(true);
   }, [proposal]);
+  useEffect(() => {
+    if (view !== "studio") setImpactExpanded(false);
+  }, [view]);
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(path, {
@@ -800,6 +778,7 @@ export function App() {
       setProposalPrompt("");
       setLayerPrompt("");
       setPreviewFindings([]);
+      setImpactReport(null);
       setSelectedScenarioId(null);
       setSelectedExperimentId(null);
       setExperimentScenarioId("");
@@ -836,6 +815,7 @@ export function App() {
     setProposalPrompt("");
     setLayerPrompt("");
     setPreviewFindings([]);
+    setImpactReport(null);
     setSelectedScenarioId(null);
     setSelectedExperimentId(null);
     setExperimentScenarioId("");
@@ -1376,13 +1356,14 @@ export function App() {
     setMessage("");
     setMessages((current) => [...current, { id: `u-${Date.now()}`, role: "user", text }]);
     try {
-      const result = await api<{ proposal: Proposal; previewFindings: Finding[] }>("/api/design/propose", {
+      const result = await api<{ proposal: Proposal; previewFindings: Finding[]; impact?: ImpactReport }>("/api/design/propose", {
         method: "POST",
         body: JSON.stringify({ projectId: state?.project.id, message: text })
       });
       setProposal(result.proposal);
       setProposalPrompt(text);
       setPreviewFindings(result.previewFindings);
+      setImpactReport(result.impact ?? null);
       setMessages((current) => [...current, { id: `a-${Date.now()}`, role: "assistant", text: result.proposal.reply }]);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
@@ -1410,6 +1391,7 @@ export function App() {
       ]);
       setProposal(null);
       setPreviewFindings([]);
+      setImpactReport(null);
     } catch (applyError) {
       setError(applyError instanceof Error ? applyError.message : String(applyError));
     } finally {
@@ -1432,6 +1414,7 @@ export function App() {
       ]);
       setProposal(null);
       setPreviewFindings([]);
+      setImpactReport(null);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     } finally {
@@ -1451,6 +1434,7 @@ export function App() {
       setSelectedScenarioId(result.scenario.id);
       setProposal(null);
       setPreviewFindings([]);
+      setImpactReport(null);
       setView("iterations");
     } catch (scenarioError) {
       setError(scenarioError instanceof Error ? scenarioError.message : String(scenarioError));
@@ -1642,11 +1626,12 @@ export function App() {
     if (!proposal || !state) return;
     setBusy(true);
     try {
-      const preview = await api<{ findings: Finding[] }>("/api/design/preview", {
+      const preview = await api<{ findings: Finding[]; impact?: ImpactReport }>("/api/design/preview", {
         method: "POST",
         body: JSON.stringify({ projectId: state.project.id, patch: alternative.patch })
       });
       setPreviewFindings(preview.findings);
+      setImpactReport(preview.impact ?? null);
       setProposal({
         ...proposal,
         patch: alternative.patch,
@@ -1983,27 +1968,12 @@ export function App() {
   );
   const selectedMicroPolicy =
     selectedScenario?.labStrategy?.defaultPolicy ?? "default";
+  const proposalStale = Boolean(proposal && state && proposal.patch.baseRevision !== state.project.revision);
   const validPlayerEvidenceCount =
     state?.evidence.filter(
       (item) => item.kind === "player_behavior" && item.status === "passed" && item.fresh
     ).length ?? 0;
   const nodeMap = useMemo(() => new Map((state?.nodes ?? []).map((node, index) => [node.id, { node, index }])), [state?.nodes]);
-  const affectedIds = useMemo(() => {
-    if (!proposal) return new Set(["mechanic:overheat"]);
-    const ids = new Set<string>();
-    for (const operation of proposal.patch.operations) {
-      if (operation.kind === "add_node") {
-        const node = operation.node as { id?: string } | undefined;
-        if (node?.id) ids.add(node.id);
-      } else if (operation.kind === "add_edge") {
-        const edge = operation.edge as { from?: string; to?: string } | undefined;
-        if (edge?.from) ids.add(edge.from);
-        if (edge?.to) ids.add(edge.to);
-      } else if (typeof operation.id === "string") ids.add(operation.id);
-    }
-    if (!ids.size) ids.add("mechanic:overheat");
-    return ids;
-  }, [proposal]);
 
   const myProjects = projects.filter((project) => !project.isSample && !project.archivedAt);
   const archivedProjects = projects.filter((project) => !project.isSample && project.archivedAt);
@@ -2428,7 +2398,7 @@ export function App() {
         )}
 
         {view === "studio" && (
-          <div className={`studio-grid ${inspectorOpen ? "inspector-open" : ""}`}>
+          <div className={`studio-grid ${inspectorOpen ? "inspector-open" : ""} ${impactExpanded ? "impact-expanded" : ""}`}>
             <button type="button" className="studio-inspector-backdrop" aria-label="关闭验收与方案面板" onClick={() => setInspectorOpen(false)} />
             <section className="chat-panel panel">
               <div className="panel-heading"><div><MessageSquareText size={17} /><span>Director</span></div><small>evidence first</small></div>
@@ -2457,57 +2427,24 @@ export function App() {
               </div>
             </section>
 
-            <section className="canvas-panel panel">
-              <div className="panel-heading">
-                <div><Boxes size={17} /><span>Local impact map</span></div>
-                <div className="panel-heading-tools">
-                  <small>{affectedIds.size ? `${affectedIds.size} affected` : "select a node"}</small>
-                  <button type="button" className="studio-inspector-toggle" aria-label="打开验收与方案面板" onClick={() => setInspectorOpen(true)}><PanelRightOpen size={15} />方案 / 门禁</button>
-                </div>
-              </div>
-              <div className="projection-tabs">
-                {["Player experience", "System edges", "Production deps", "Evidence coverage"].map((label, index) => <button key={label} className={index === 1 ? "active" : ""} disabled={index !== 1} title={index === 1 ? "当前可用的局部系统关系投影" : "该投影尚未实现，暂不提供假切换"}>{label}</button>)}
-              </div>
-              <div className="impact-canvas">
-                <div className="graph-scale">
-                  <div className="graph-stage">
-                    <svg className="edge-layer" viewBox="0 0 510 390" aria-hidden="true">
-                      {(state?.edges ?? []).map((edge) => {
-                        const fromEntry = nodeMap.get(edge.from);
-                        const toEntry = nodeMap.get(edge.to);
-                        if (!fromEntry || !toEntry) return null;
-                        const a = positionFor(fromEntry.node, fromEntry.index);
-                        const b = positionFor(toEntry.node, toEntry.index);
-                        const hot = affectedIds.has(edge.from) || affectedIds.has(edge.to);
-                        return <path key={edge.id} d={`M ${a.x + 75} ${a.y + 32} C ${a.x + 115} ${a.y + 32}, ${b.x - 38} ${b.y + 32}, ${b.x} ${b.y + 32}`} className={hot ? "edge hot" : "edge"} />;
-                      })}
-                    </svg>
-                    {(state?.nodes ?? []).slice(0, 12).map((node, index) => {
-                      const point = positionFor(node, index);
-                      const selected = selectedNodeId === node.id;
-                      const affected = affectedIds.has(node.id);
-                      return (
-                        <button
-                          key={node.id}
-                          className={`graph-node ${selected ? "selected" : ""} ${affected ? "affected" : ""}`}
-                          style={{ left: point.x, top: point.y }}
-                          onClick={() => setSelectedNodeId(node.id)}
-                        >
-                          <span className={`node-kind kind-${node.type}`}>{typeLabel[node.type] ?? node.type.toUpperCase()}</span>
-                          <strong>{node.title}</strong>
-                          <small>{node.subtitle}</small>
-                        </button>
-                      );
-                    })}
-                    {proposal?.patch.operations.filter((operation) => operation.kind === "add_node").map((operation, index) => {
-                      const node = operation.node as { id: string; type: string; title: string; subtitle?: string };
-                      return <div key={`proposed-${node.id}`} className="graph-node proposed" style={{ left: 8 + index * 170, top: 350 }}><span className="node-kind">PROPOSED MECHANIC</span><strong>{node.title}</strong><small>{node.subtitle}</small></div>;
-                    })}
-                  </div>
-                </div>
-              </div>
-              <div className="canvas-legend"><span><i className="legend-dot affected-dot" />本次补丁影响</span><span><i className="legend-line" />关系边</span><span>图仅显示当前决定附近的局部投影</span></div>
-            </section>
+            {state ? (
+              <LocalImpactMap
+                state={state}
+                proposal={proposal?.patch ?? null}
+                report={impactReport}
+                selectedId={selectedNodeId}
+                onSelect={setSelectedNodeId}
+                expanded={impactExpanded}
+                onToggleExpanded={() => setImpactExpanded((current) => !current)}
+                onOpenInspector={() => setInspectorOpen(true)}
+                onOpenView={(nextView) => setView(nextView)}
+              />
+            ) : (
+              <section className="canvas-panel panel impact-map-loading">
+                <Boxes size={20} />
+                <span>正在加载影响图…</span>
+              </section>
+            )}
 
             <aside className="inspector panel">
               <div className="panel-heading">
@@ -2569,10 +2506,16 @@ export function App() {
                       </div>
                     ))}
                   </div>
-                  <button className="primary-action" disabled={busy || previewFindings.some((finding) => finding.severity === "hard")} onClick={() => void applyProposal()}><GitBranch size={16} />直接提交主线修订 {proposal.patch.baseRevision + 1}<ArrowRight size={16} /></button>
-                  <button className="scenario-action" disabled={busy} onClick={() => void createScenarioFromProposal()}><FlaskConical size={15} />放入 Iteration Lab 推演</button>
-                  <button className="text-action" disabled={busy} onClick={() => void saveSketchOnly()}><Layers3 size={13} />仅保存为不承诺的草图</button>
-                  <button className="text-action subtle" onClick={() => { setProposal(null); setPreviewFindings([]); }}>放弃这次候选</button>
+                  {proposalStale && (
+                    <div className="proposal-stale-note">
+                      <CircleAlert size={14} />
+                      <span>提案基于 r{proposal.patch.baseRevision}，主线已到 r{state?.project.revision}。请重新生成，旧补丁不可提交。</span>
+                    </div>
+                  )}
+                  <button className="primary-action" disabled={busy || proposalStale || previewFindings.some((finding) => finding.severity === "hard")} onClick={() => void applyProposal()}><GitBranch size={16} />直接提交主线修订 {proposal.patch.baseRevision + 1}<ArrowRight size={16} /></button>
+                  <button className="scenario-action" disabled={busy || proposalStale} onClick={() => void createScenarioFromProposal()}><FlaskConical size={15} />放入 Iteration Lab 推演</button>
+                  <button className="text-action" disabled={busy || proposalStale} onClick={() => void saveSketchOnly()}><Layers3 size={13} />仅保存为不承诺的草图</button>
+                  <button className="text-action subtle" onClick={() => { setProposal(null); setPreviewFindings([]); setImpactReport(null); }}>放弃这次候选</button>
                 </div>
               ) : (
                 <div className="gate-summary">

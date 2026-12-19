@@ -87,6 +87,52 @@ test("scenario layers preview impact without touching main, then promote atomica
   }
 });
 
+test("dry-run patch impact matches a scenario preview without mutating main", async () => {
+  const { database, graph, evidence, iterations } = setup();
+  try {
+    const deps = ["mechanic:overheat", "mechanic:dash", "loop:arena", "system:enemies"];
+    evidence.attach(DEMO_PROJECT_ID, {
+      id: "ev:iteration:dry-run",
+      kind: "technical",
+      status: "passed",
+      subjectIds: ["experiment:heat"],
+      dependencyIds: deps,
+      environmentDigest: stableHash({ env: "test" }),
+      artifactUri: "cas://iteration/dry-run",
+      artifactSha256: stableHash("iteration-dry-run"),
+      report: { pass: true }
+    });
+    const before = graph.getState(DEMO_PROJECT_ID);
+    const proposal = await new DemoDirectorGateway().propose("把过热做得更紧张", before);
+    const scenario = iterations.createScenario({ projectId: DEMO_PROJECT_ID, name: proposal.patch.title, proposal });
+    evidence.attach(DEMO_PROJECT_ID, {
+      id: "ev:foreign-scenario",
+      scenarioId: "scenario:other-preview",
+      kind: "technical",
+      status: "passed",
+      subjectIds: ["mechanic:overheat"],
+      dependencyIds: deps,
+      environmentDigest: stableHash({ env: "other-scenario" }),
+      artifactUri: "cas://iteration/foreign-scenario",
+      artifactSha256: stableHash("iteration-foreign-scenario"),
+      report: { pass: true }
+    });
+    const dryRun = iterations.previewPatchImpact(DEMO_PROJECT_ID, proposal.patch);
+    assert.deepEqual(dryRun.impact, scenario.impact);
+    assert.equal(dryRun.impact.invalidatedEvidence.includes("ev:foreign-scenario"), false);
+    assert.deepEqual(dryRun.findings, scenario.findings);
+    assert.equal(dryRun.state.project.revision, before.project.revision + 1);
+    assert.equal(graph.getState(DEMO_PROJECT_ID).project.revision, before.project.revision);
+    assert.equal(iterations.listScenarios(DEMO_PROJECT_ID).length, 1);
+    assert.throws(
+      () => iterations.previewPatchImpact(DEMO_PROJECT_ID, { ...proposal.patch, baseRevision: before.project.revision - 1 }),
+      RevisionConflictError
+    );
+  } finally {
+    database.close();
+  }
+});
+
 test("promotion refuses to merge across a changed main revision", async () => {
   const { database, graph, iterations } = setup();
   try {

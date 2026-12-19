@@ -350,6 +350,63 @@ export class IterationService {
     };
   }
 
+  previewPatchImpact(
+    projectId: string,
+    rawPatch: unknown
+  ): {
+    patch: DesignPatch;
+    state: GraphState;
+    findings: ReturnType<typeof validateGraph>;
+    gates: GateEvaluation[];
+    impact: IterationImpact;
+  } {
+    const baseline = this.graph.getState(projectId);
+    const patch = DesignPatchSchema.parse(rawPatch);
+    if (patch.baseRevision !== baseline.project.revision) {
+      throw new RevisionConflictError(patch.baseRevision, baseline.project.revision);
+    }
+    const next = applyOperations(baseline.nodes, baseline.edges, patch);
+    const state: GraphState = {
+      project: { ...baseline.project, revision: baseline.project.revision + 1 },
+      nodes: next.nodes,
+      edges: next.edges
+    };
+    // Main-line previews only consider evidence bound to main. Scenario evidence is
+    // evaluated inside its own preview and must never leak into a dry-run of main.
+    const evidenceRecords = this.evidence.list(projectId).filter((item) => !item.scenarioId);
+    const freshness = evidenceRecords.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      status: item.status,
+      fresh: item.dependencyDigest === dependencyDigestForState(state, item.subjectIds, item.dependencyIds),
+      subjectIds: item.subjectIds
+    }));
+    const findings = validateGraph(state.nodes, state.edges, freshness);
+    const gates = evaluateGates(
+      state.nodes,
+      state.edges,
+      freshness,
+      state.project.revision,
+      this.evidence.evaluationContext(projectId)
+    );
+    const gateBefore = Object.fromEntries(this.evidence.gates(projectId).map((gate) => [gate.gate, gate.status]));
+    const gateAfter = Object.fromEntries(gates.map((gate) => [gate.gate, gate.status]));
+    const diff = diffState(baseline, state);
+    return {
+      patch,
+      state,
+      findings,
+      gates,
+      impact: {
+        ...diff,
+        invalidatedEvidence: freshness.filter((item) => !item.fresh).map((item) => item.id),
+        gateBefore,
+        gateAfter,
+        changedGates: Object.keys(gateAfter).filter((gate) => gateBefore[gate] !== gateAfter[gate])
+      }
+    };
+  }
+
   listScenarios(projectId: string): ScenarioPreview[] {
     const rows = this.database.db.prepare("SELECT id FROM scenarios WHERE project_id = ? ORDER BY created_at DESC").all(projectId) as Array<{ id: string }>;
     return rows.map((row) => this.getScenario(row.id));

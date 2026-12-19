@@ -173,8 +173,11 @@ try {
     throw new Error("Proposal inspector is hidden or collapsed at 1100px viewport.");
   }
   await page.locator(".inspector .proposal button").filter({ hasText: /直接提交主线/ }).waitFor();
-  if ((await page.locator(".projection-tabs button:not(:disabled)").count()) !== 1) {
-    throw new Error("Unimplemented graph projections still look clickable.");
+  if ((await page.locator(".impact-projection-tabs button").count()) !== 4) {
+    throw new Error("Director Studio must expose all four impact-map projections.");
+  }
+  if ((await page.locator(".impact-projection-tabs button:disabled").count()) > 0) {
+    throw new Error("Impact-map projections still contain disabled placeholders.");
   }
 
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);

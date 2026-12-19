@@ -959,15 +959,24 @@ async function handleApi(
       sendJson(response, 200, { proposal, previewFindings: [] });
       return;
     }
-    const preview = runtime.graph.previewPatch(targetProject, proposal.patch);
-    sendJson(response, 200, { proposal, previewFindings: preview.findings });
+    const preview = runtime.iterations.previewPatchImpact(targetProject, proposal.patch);
+    sendJson(response, 200, {
+      proposal,
+      previewFindings: preview.findings,
+      impact: preview.impact,
+      previewRevision: preview.state.project.revision
+    });
     return;
   }
 
   if (url.pathname === "/api/design/preview" && request.method === "POST") {
     const body = await readJson<{ projectId?: string; patch?: unknown }>(request);
-    const preview = runtime.graph.previewPatch(body.projectId ?? runtime.demoProjectId, body.patch);
-    sendJson(response, 200, { findings: preview.findings, previewRevision: preview.state.project.revision });
+    const preview = runtime.iterations.previewPatchImpact(body.projectId ?? runtime.demoProjectId, body.patch);
+    sendJson(response, 200, {
+      findings: preview.findings,
+      impact: preview.impact,
+      previewRevision: preview.state.project.revision
+    });
     return;
   }
 

@@ -40,6 +40,15 @@ try {
                 subtitle: "临时预览，不会自动提交主线",
                 data: { risk: "仅用于调用链验收" }
               }
+            },
+            {
+              kind: "add_edge",
+              edge: {
+                id: "edge:director-channel:loop",
+                from: "mechanic:director_channel_smoke",
+                to: "loop:arena",
+                type: "produces"
+              }
             }
           ]
         }
@@ -80,10 +89,94 @@ try {
     await page.locator(".project-card.sample").filter({ hasText: "Ember Ring" }).getByRole("button", { name: "打开示例" }).click();
   }
   await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
+  await page.locator(".impact-node").first().waitFor();
+  if ((await page.locator(".impact-projection-tabs button").count()) !== 4) {
+    throw new Error("Impact map must expose four real projections.");
+  }
+  if (await page.locator(".impact-projection-tabs button:disabled").count()) {
+    throw new Error("Impact map projections must not remain disabled placeholders.");
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "director-studio-live.png") });
+  }
+  await page.getByRole("tab", { name: /玩家体验/ }).click();
+  if ((await page.locator(".impact-node").count()) < 2) throw new Error("Player experience projection is empty.");
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-experience-live.png") });
+  }
+  await page.getByRole("tab", { name: /制作进度/ }).click();
+  if ((await page.locator(".impact-node.source-stage").count()) !== 6) throw new Error("Production projection must show G1-G6.");
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-production-live.png") });
+  }
+  await page.getByRole("tab", { name: /证据门禁/ }).click();
+  if ((await page.locator(".impact-node.source-evidence").count()) < 1) throw new Error("Evidence projection is empty.");
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-evidence-live.png") });
+  }
+  await page.getByRole("tab", { name: /系统关系/ }).click();
+  const zoomBefore = await page.locator(".impact-view-controls span").textContent();
+  await page.getByRole("button", { name: "放大影响图" }).click();
+  const zoomAfter = await page.locator(".impact-view-controls span").textContent();
+  if (zoomBefore === zoomAfter) throw new Error("Impact graph zoom control did not respond.");
+  await page.getByRole("button", { name: "适应画布" }).click();
   await page.locator(".prompt-box textarea").fill("验证 Director 能否返回结构化方案");
   await page.getByRole("button", { name: /发送/ }).click();
-  await page.getByText("Director 通道已恢复，模型方案已返回。", { exact: true }).waitFor({ timeout: 20_000 });
+  await page
+    .getByText("Director 通道已恢复，模型方案已返回。", { exact: true })
+    .waitFor({ timeout: 20_000 })
+    .catch(async (error) => {
+      const banners = await page.locator(".error-banner").allTextContents();
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nUI errors: ${JSON.stringify(banners)}`);
+    });
   await page.getByRole("heading", { name: "Director 通道恢复验证" }).waitFor();
+  await page.getByRole("tab", { name: /制作进度/ }).click();
+  if ((await page.locator(".impact-node.source-stage.impacted").count()) < 1) {
+    throw new Error("Production projection did not surface gate impact.");
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-production.png") });
+  }
+  await page.getByRole("tab", { name: /证据门禁/ }).click();
+  if ((await page.locator(".impact-node.source-evidence.tone-risk").count()) < 1) {
+    throw new Error("Evidence projection did not surface invalidated evidence.");
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-evidence.png") });
+  }
+  await page.getByRole("tab", { name: /系统关系/ }).click();
+  await page.locator(".impact-node.tone-hot").first().click();
+  await page.locator(".impact-selection-bar.has-selection").waitFor();
+  const viewport = page.locator(".impact-viewport");
+  await viewport.focus();
+  const keyboardZoomBefore = await page.locator(".impact-view-controls span").textContent();
+  await page.keyboard.press("+");
+  const keyboardZoomAfter = await page.locator(".impact-view-controls span").textContent();
+  if (keyboardZoomBefore === keyboardZoomAfter) throw new Error("Keyboard zoom shortcut did not respond.");
+  await page.keyboard.press("0");
+  await viewport.click({ position: { x: 6, y: 6 } });
+  await page.locator(".impact-selection-empty").waitFor();
+  await page.locator(".impact-node.tone-hot").first().click();
+  await page.locator(".impact-selection-bar.has-selection").waitFor();
+  await page.getByRole("button", { name: "展开影响图" }).click();
+  const expanded = await page.evaluate(() => {
+    const grid = document.querySelector<HTMLElement>(".studio-grid")!;
+    const chat = document.querySelector<HTMLElement>(".chat-panel")!;
+    return {
+      expanded: grid.classList.contains("impact-expanded"),
+      chatDisplay: getComputedStyle(chat).display,
+      canvasWidth: Math.round(document.querySelector<HTMLElement>(".impact-map-panel")!.getBoundingClientRect().width)
+    };
+  });
+  if (!expanded.expanded || expanded.chatDisplay !== "none" || expanded.canvasWidth < 1000) {
+    throw new Error(`Impact map did not expand cleanly: ${JSON.stringify(expanded)}`);
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "impact-expanded.png") });
+  }
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "展开影响图" }).waitFor();
+  await page.waitForTimeout(350);
   const inspectStudio = () =>
     page.evaluate(() => {
       const grid = document.querySelector<HTMLElement>(".studio-grid")!;
@@ -91,10 +184,14 @@ try {
       const canvas = document.querySelector<HTMLElement>(".canvas-panel")!;
       const inspector = document.querySelector<HTMLElement>(".inspector")!;
       const toggle = document.querySelector<HTMLButtonElement>(".studio-inspector-toggle")!;
+      const stage = document.querySelector<HTMLElement>(".impact-stage")!;
+      const title = document.querySelector<HTMLElement>(".impact-node strong")!;
       const inspectorStyle = getComputedStyle(inspector);
       const inspectorRect = inspector.getBoundingClientRect();
       const toggleStyle = getComputedStyle(toggle);
       const toggleRect = toggle.getBoundingClientRect();
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(stage).transform);
+      const renderedScale = Math.sqrt(matrix.a * matrix.a + matrix.b * matrix.b);
       return {
         documentScrollHeight: document.documentElement.scrollHeight,
         viewportHeight: window.innerHeight,
@@ -104,7 +201,8 @@ try {
         canvasWidth: Math.round(canvas.getBoundingClientRect().width),
         inspectorVisible: inspectorStyle.display !== "none" && inspectorStyle.visibility !== "hidden" && inspectorRect.width > 0 && inspectorRect.height > 0,
         inspectorWidth: Math.round(inspectorRect.width),
-        toggleVisible: toggleStyle.display !== "none" && toggleStyle.visibility !== "hidden" && toggleRect.width > 0 && toggleRect.height > 0
+        toggleVisible: toggleStyle.display !== "none" && toggleStyle.visibility !== "hidden" && toggleRect.width > 0 && toggleRect.height > 0,
+        renderedNodeTitlePx: Number((parseFloat(getComputedStyle(title).fontSize) * renderedScale).toFixed(2))
       };
     });
   const desktopLayout = await inspectStudio();
@@ -114,14 +212,39 @@ try {
   if (desktopLayout.horizontalOverflow > 2 || !desktopLayout.inspectorVisible) {
     throw new Error(`Director Studio desktop layout is invalid: ${JSON.stringify(desktopLayout)}`);
   }
+  if (desktopLayout.renderedNodeTitlePx < 11.5) {
+    throw new Error(`Impact graph title became unreadably small: ${JSON.stringify(desktopLayout)}`);
+  }
   if (process.env.FOUNDRY_SCREENSHOT_DIR) {
     await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "director-studio.png") });
+  }
+  const projectForStale = runtime.graph.listProjects().find((item) => item.name === "Ember Ring")!;
+  const currentBeforeStale = runtime.graph.getState(projectForStale.id);
+  runtime.graph.applyPatch(projectForStale.id, {
+    id: "patch_director_ui_main_moved",
+    baseRevision: currentBeforeStale.project.revision,
+    title: "主线继续前进",
+    rationale: "验证旧提案不会污染影响图与提交动作。",
+    confidence: 1,
+    assumptions: [],
+    operations: [{ kind: "update_node", id: "constraint:scope", data: { note: "main moved during review" } }]
+  });
+  await page.getByRole("button", { name: "刷新" }).click();
+  await page.locator(".proposal-stale-note").waitFor();
+  if (!(await page.getByRole("button", { name: /直接提交主线修订/ }).isDisabled())) {
+    throw new Error("Stale proposal submission was not disabled.");
+  }
+  if ((await page.locator(".impact-live-badge.stale").count()) !== 1) {
+    throw new Error("Impact map did not surface stale proposal state.");
   }
   await page.setViewportSize({ width: 1100, height: 820 });
   await page.getByRole("button", { name: "关闭验收与方案面板" }).last().click();
   let laptopLayout = await inspectStudio();
   if (!laptopLayout.toggleVisible || laptopLayout.inspectorVisible) {
     throw new Error(`Director Studio laptop inspector did not close cleanly: ${JSON.stringify(laptopLayout)}`);
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "director-studio-laptop-map.png") });
   }
   await page.getByRole("button", { name: "打开验收与方案面板" }).click();
   laptopLayout = await inspectStudio();
@@ -133,6 +256,9 @@ try {
     laptopLayout.canvasWidth < 400
   ) {
     throw new Error(`Director Studio laptop layout is invalid: ${JSON.stringify(laptopLayout)}`);
+  }
+  if (laptopLayout.renderedNodeTitlePx < 11.5) {
+    throw new Error(`Laptop impact graph title became unreadably small: ${JSON.stringify(laptopLayout)}`);
   }
   await page.getByRole("button", { name: /直接提交主线修订/ }).waitFor();
   if (errors.length) throw new Error(`Director UI browser errors:\n${errors.join("\n")}`);
