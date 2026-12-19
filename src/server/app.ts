@@ -407,6 +407,24 @@ async function handleApi(
     response.end(readFileSync(mediaPath));
     return;
   }
+  const assetFileRoute = /^\/api\/assets\/([^/]+)\/([^/]+)\/cleaned$/.exec(url.pathname);
+  if (assetFileRoute && request.method === "GET") {
+    const projectId = decodeURIComponent(assetFileRoute[1]);
+    const candidateId = decodeURIComponent(assetFileRoute[2]);
+    const filePath = runtime.assets.cleanedFile(projectId, candidateId);
+    const candidate = runtime.assets.list(projectId).find((item) => item.id === candidateId);
+    if (!filePath || !candidate) {
+      sendJson(response, 404, { error: "Cleaned asset candidate is not available." });
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": candidate.kind === "image" ? "image/png" : "audio/wav",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    });
+    response.end(readFileSync(filePath));
+    return;
+  }
   if (url.pathname === "/api/state" && request.method === "GET") {
     if (runtime.graph.getProject(projectId).archivedAt) {
       throw new Error("该项目已归档，请先在项目中心恢复后再打开。");
@@ -455,7 +473,8 @@ async function handleApi(
       production: runtime.production.stateFor(projectId),
       beta: runtime.beta.stateFor(projectId),
       release: runtime.release.stateFor(projectId),
-      online: runtime.online.stateFor(projectId)
+      online: runtime.online.stateFor(projectId),
+      assets: runtime.assets.list(projectId)
     });
     return;
   }
@@ -657,6 +676,43 @@ async function handleApi(
     const body = await readJson<{ projectId?: string }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, { beta: runtime.beta.startBeta(targetProject), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/assets/scan" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { scan: runtime.assets.scanInbox(targetProject), assets: runtime.assets.list(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/assets/decide" && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      candidateId?: string;
+      decision?: "accept" | "reject";
+      role?: string;
+      source?: string;
+      license?: string;
+      aiGenerated?: boolean;
+      reason?: string;
+    }>(request);
+    if (!body.candidateId || !body.decision) throw new Error("candidateId and decision are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const candidate = runtime.assets.decide(
+      targetProject,
+      body.candidateId,
+      body.decision === "accept"
+        ? {
+            decision: "accept",
+            role: body.role ?? "",
+            source: body.source ?? "",
+            license: body.license ?? "",
+            aiGenerated: body.aiGenerated as boolean
+          }
+        : { decision: "reject", reason: body.reason ?? "" }
+    );
+    sendJson(response, 200, { candidate, assets: runtime.assets.list(targetProject) });
     return;
   }
 

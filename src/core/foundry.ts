@@ -33,6 +33,7 @@ import { ProductionService } from "./production.js";
 import { BetaService } from "./beta.js";
 import { LocalReleaseToolkit, ReleaseService, ReleaseToolkit } from "./release.js";
 import { OnlineService } from "./online.js";
+import { AssetIntakeService } from "./asset-intake.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -46,6 +47,7 @@ export type FoundryRuntime = {
   beta: BetaService;
   release: ReleaseService;
   online: OnlineService;
+  assets: AssetIntakeService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -160,6 +162,7 @@ export function createFoundry(
     options.releaseToolkit ?? new LocalReleaseToolkit(godot, itch)
   );
   online = new OnlineService(database, graph, evidence, release);
+  const assets = new AssetIntakeService(database, graph);
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -177,6 +180,7 @@ export function createFoundry(
     beta,
     release,
     online,
+    assets,
     iterations,
     iterationMemory,
     experiments,

@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import { StoreMediaPreview } from "./StoreMediaPreview";
+import { AssetIntakePanel, type AssetCandidate } from "./AssetIntakePanel";
 
 export type BetaTest = {
   id: string;
@@ -92,6 +93,7 @@ type Props = {
   projectStage: string;
   isSample: boolean;
   beta: BetaState;
+  assets: AssetCandidate[];
   currentBuildId: string | null;
   gates: Gate[];
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -108,6 +110,7 @@ export function BetaRoom({
   projectStage,
   isSample,
   beta,
+  assets,
   currentBuildId,
   gates,
   api,
@@ -219,6 +222,23 @@ export function BetaRoom({
     );
   }
 
+  async function scanAssets() {
+    await act("/api/assets/scan", { method: "POST", body: JSON.stringify({ projectId }) }, "素材收件箱已扫描：技术校验与清理结果已更新。");
+  }
+
+  async function decideAsset(
+    candidateId: string,
+    decision:
+      | { decision: "accept"; role: string; source: string; license: string; aiGenerated: boolean }
+      | { decision: "reject"; reason: string }
+  ) {
+    await act(
+      "/api/assets/decide",
+      { method: "POST", body: JSON.stringify({ projectId, candidateId, ...decision }) },
+      decision.decision === "accept" ? "候选已接受并登记用途、来源、授权与 AI 标记。" : "候选已拒绝并保留理由。"
+    );
+  }
+
   async function setWelfare(category: string, status: "passed" | "blocked") {
     await act(
       "/api/beta/welfare",
@@ -313,8 +333,10 @@ export function BetaRoom({
               </div>
             </section>
 
+            <AssetIntakePanel projectId={projectId} assets={assets} working={working} onScan={() => void scanAssets()} onDecide={(candidateId, decision) => void decideAsset(candidateId, decision)} />
+
             <section className="beta-section">
-              <div className="beta-section-title"><div><Accessibility size={18} /><strong>05 · 玩家福祉与价值红线</strong><small>{cycle.welfare.filter((item) => item.status === "passed").length}/{cycle.welfare.length} 通过</small></div></div>
+              <div className="beta-section-title"><div><Accessibility size={18} /><strong>06 · 玩家福祉与价值红线</strong><small>{cycle.welfare.filter((item) => item.status === "passed").length}/{cycle.welfare.length} 通过</small></div></div>
               <div className="beta-welfare-list">
                 {cycle.welfare.map((item) => (
                   <article key={item.category}><div><strong>{item.label}</strong><span>{item.status}</span></div><input aria-label={`${item.label} 检查记录`} disabled={frozen} value={welfareNotes[item.category] ?? item.note} onChange={(event) => setWelfareNotes({ ...welfareNotes, [item.category]: event.target.value })} placeholder="写当前构建的具体事实；通过也必须留记录" /><div><button className="ok" disabled={frozen || working} onClick={() => void setWelfare(item.category, "passed")}>确认通过</button><button className="bad" disabled={frozen || working} onClick={() => void setWelfare(item.category, "blocked")}>阻断</button></div></article>

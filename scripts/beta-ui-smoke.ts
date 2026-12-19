@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ProductionWorkerGateway } from "../src/agent/production-worker.js";
@@ -119,6 +119,22 @@ try {
   if (!shotReady || !capturedMedia || capturedMedia.video.frames < 30) {
     throw new Error("Beta Room did not display a verified real store-media capture.");
   }
+  const inbox = path.join(project.workspacePath!, "assets", "inbox");
+  mkdirSync(inbox, { recursive: true });
+  copyFileSync(runtime.beta.storeMediaFile(project.id, "screenshot")!, path.join(inbox, "store-candidate.png"));
+  await page.getByRole("button", { name: "扫描 assets/inbox" }).click();
+  await page.getByText("素材收件箱已扫描：技术校验与清理结果已更新。", { exact: true }).waitFor();
+  await page.getByAltText("store-candidate.png 清理后候选").waitFor();
+  await page.getByLabel("store-candidate.png 用途").fill("商店截图候选");
+  await page.getByLabel("store-candidate.png 来源").fill("Godot 当前 Alpha 构建真实录屏截帧");
+  await page.getByLabel("store-candidate.png 授权").fill("项目自有；外部 AI 未参与");
+  await page.getByLabel("store-candidate.png AI 生成").uncheck();
+  await page.getByRole("button", { name: "接受候选" }).click();
+  await page.getByText("候选已接受并登记用途、来源、授权与 AI 标记。", { exact: true }).waitFor();
+  const acceptedAsset = runtime.assets.list(project.id).find((item) => item.status === "accepted");
+  if (!acceptedAsset || acceptedAsset.role !== "商店截图候选") {
+    throw new Error("Asset inbox candidate did not pass through independent screening and human acceptance.");
+  }
 
   const firstTest = page.locator(".beta-test-list article").filter({ hasText: "构建冒烟" });
   await firstTest.locator("input").fill(`通过：${buildId} 在 Windows 11 启动、运行并退出`);
@@ -199,6 +215,7 @@ try {
         candidateMaterialsPrepared: true,
         storeMediaCaptured: true,
         storeMediaFrames: capturedMedia.video.frames,
+        assetCandidateAccepted: true,
         welfareChecksPassed: welfareCategories.length,
         rcFrozen: true,
         rcManifestSha256: frozen.beta.manifest!.sha256,

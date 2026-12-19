@@ -4,6 +4,7 @@ import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
 import { ProductionRoom, type ProductionState } from "./ProductionRoom";
 import { BetaRoom, type BetaState } from "./BetaRoom";
+import type { AssetCandidate } from "./AssetIntakePanel";
 import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
 import { OnlineRoom, type OnlineState } from "./OnlineRoom";
 import {
@@ -542,6 +543,7 @@ type StatePayload = {
   slice: SliceState;
   production: ProductionState;
   beta: BetaState;
+  assets: AssetCandidate[];
   release: ReleaseState;
   online: OnlineState;
 };
@@ -3362,6 +3364,7 @@ export function App() {
             projectStage={state.project.stage}
             isSample={state.project.isSample}
             beta={state.beta}
+            assets={state.assets}
             currentBuildId={state.production.alpha?.currentBuildId ?? null}
             gates={state.gates}
             api={api}

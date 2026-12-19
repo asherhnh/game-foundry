@@ -391,6 +391,29 @@ export class FoundryDatabase {
         updated_at TEXT NOT NULL,
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS asset_candidates (
+        id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        raw_path TEXT NOT NULL,
+        cleaned_path TEXT,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'pending_human',
+        source TEXT NOT NULL DEFAULT '',
+        license TEXT NOT NULL DEFAULT '',
+        ai_generated INTEGER,
+        role TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, id),
+        UNIQUE (project_id, sha256),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
       CREATE INDEX IF NOT EXISTS idx_asset_rights_project ON asset_rights(project_id, asset_type);
 
       CREATE TABLE IF NOT EXISTS online_feedback (
