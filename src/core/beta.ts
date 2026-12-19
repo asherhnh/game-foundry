@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { GodotAdapter } from "../adapters/godot.js";
 import { FoundryDatabase, nowIso, parseJson } from "./database.js";
 import { EvidenceService, stableHash } from "./evidence.js";
 import { GraphService } from "./graph.js";
 import { ProductionService } from "./production.js";
+import { captureStoreMedia, readStoreMediaCandidate, StoreMediaCandidate } from "./store-media.js";
 import type { BetaGateContext } from "./rules.js";
 
 export type BetaTestStatus = "not_run" | "passed" | "failed" | "not_applicable";
@@ -99,6 +101,7 @@ export type BetaState = {
   tests: BetaTest[];
   defects: BetaDefect[];
   rights: AssetRight[];
+  media: StoreMediaCandidate | null;
   readyToFreeze: boolean;
   freezeBlockers: string[];
 };
@@ -276,7 +279,8 @@ export class BetaService {
     private readonly database: FoundryDatabase,
     private readonly graph: GraphService,
     private readonly evidence: EvidenceService,
-    private readonly production: ProductionService
+    private readonly production: ProductionService,
+    private readonly godot: GodotAdapter
   ) {}
 
   private betaRow(projectId: string): BetaRow | undefined {
@@ -307,6 +311,13 @@ export class BetaService {
       .prepare("SELECT * FROM asset_rights WHERE project_id = ? ORDER BY asset_type, asset_name")
       .all(projectId) as RightRow[];
     return rows.map(mapRight);
+  }
+
+  private mediaCandidate(projectId: string): StoreMediaCandidate | null {
+    const project = this.graph.getProject(projectId);
+    const buildId = this.production.stateFor(projectId).alpha?.currentBuildId;
+    if (!project.workspacePath || !buildId) return null;
+    return readStoreMediaCandidate(project.workspacePath, buildId);
   }
 
   private freezeBlockers(projectId: string): string[] {
@@ -368,6 +379,7 @@ export class BetaService {
       tests: this.tests(projectId),
       defects: this.defects(projectId),
       rights: this.rights(projectId),
+      media: this.mediaCandidate(projectId),
       readyToFreeze: Boolean(beta?.status === "active" && blockers.length === 0),
       freezeBlockers: blockers
     };
@@ -535,6 +547,15 @@ export class BetaService {
       | undefined;
     const quality = parseJson<{ relativePath?: string }>(qualityRow?.quality_json, {});
     if (quality.relativePath && existsSync(path.resolve(project.workspacePath!, quality.relativePath))) artifacts.push(quality.relativePath);
+    const media = this.mediaCandidate(projectId);
+    if (media) {
+      const mediaRoot = path.join(project.workspacePath!, "production", "media", alphaBuild.id);
+      artifacts.push(
+        path.relative(project.workspacePath!, path.join(mediaRoot, "STORE_MEDIA_MANIFEST.json")).replaceAll("\\", "/"),
+        path.relative(project.workspacePath!, path.join(mediaRoot, media.screenshot.path)).replaceAll("\\", "/"),
+        path.relative(project.workspacePath!, path.join(mediaRoot, media.video.path)).replaceAll("\\", "/")
+      );
+    }
     const materials: ReleaseMaterials = {
       storeName: project.name,
       pitch: contract.qualityDescription || `${project.name}：${project.description || "可玩的独立游戏体验"}`,
@@ -552,6 +573,81 @@ export class BetaService {
       .run(JSON.stringify(materials), materials.updatedAt, projectId);
     this.graph.appendAudit(projectId, project.revision, "Director AI", "beta.materials.prepare", beta.id, materials, materials.updatedAt!);
     return this.stateFor(projectId);
+  }
+
+  async captureStoreMedia(projectId: string): Promise<BetaState> {
+    const project = this.graph.getProject(projectId);
+    if (project.isSample) throw new Error("示例项目只读。");
+    const beta = this.getBeta(projectId);
+    if (!beta || beta.status === "rc_frozen") throw new Error("Beta 未启动或 RC 已冻结，不能重新采集商店画面。");
+    const alpha = this.production.stateFor(projectId).alpha;
+    const build = this.production.builds(projectId).find((item) => item.id === alpha?.currentBuildId && item.status === "integrated");
+    if (!build) throw new Error("缺少 Alpha 当前整合构建，不能采集商店画面。");
+    const candidate = await captureStoreMedia({
+      workspaceRoot: project.workspacePath!,
+      projectId,
+      build,
+      godot: this.godot
+    });
+    const mediaRoot = path.join(project.workspacePath!, "production", "media", build.id);
+    const artifacts = [
+      path.relative(project.workspacePath!, path.join(mediaRoot, "STORE_MEDIA_MANIFEST.json")).replaceAll("\\", "/"),
+      path.relative(project.workspacePath!, path.join(mediaRoot, candidate.screenshot.path)).replaceAll("\\", "/"),
+      path.relative(project.workspacePath!, path.join(mediaRoot, candidate.video.path)).replaceAll("\\", "/")
+    ];
+    const fresh = this.getBeta(projectId);
+    if (fresh?.materials.updatedAt) {
+      const materials = { ...fresh.materials, evidenceArtifacts: [...new Set([...fresh.materials.evidenceArtifacts, ...artifacts])], updatedAt: nowIso() };
+      this.database.db
+        .prepare("UPDATE beta_cycles SET materials_json = ?, updated_at = ? WHERE project_id = ?")
+        .run(JSON.stringify(materials), materials.updatedAt, projectId);
+    }
+    const now = nowIso();
+    this.graph.appendAudit(
+      projectId,
+      project.revision,
+      "Verifier AI",
+      "beta.store_media.capture",
+      build.id,
+      {
+        manifestSha256: candidate.manifestSha256,
+        screenshotSha256: candidate.screenshot.sha256,
+        videoSha256: candidate.video.sha256,
+        frames: candidate.video.frames,
+        humanReview: candidate.humanReview
+      },
+      now
+    );
+    const subject = this.graph.getNodes(projectId).find((node) => node.status === "active")?.id;
+    if (subject) {
+      this.evidence.attach(projectId, {
+        id: `ev:store-media:${build.id}:${candidate.manifestSha256.slice(0, 12)}`,
+        graphRevision: project.revision,
+        kind: "technical",
+        status: "passed",
+        subjectIds: [subject],
+        dependencyIds: [],
+        environmentDigest: stableHash({ buildId: build.id, buildSha256: build.artifactSha256, engine: candidate.engineSha256 }),
+        artifactUri: path.join(mediaRoot, "STORE_MEDIA_MANIFEST.json"),
+        artifactSha256: candidate.manifestSha256,
+        report: {
+          summary: `从 Alpha 当前构建真实采集商店截图与 ${candidate.video.durationSeconds} 秒视频；画面质量仍待人工审阅。`,
+          buildId: build.id,
+          screenshot: candidate.screenshot,
+          video: candidate.video,
+          humanReview: "pending"
+        }
+      });
+    }
+    return this.stateFor(projectId);
+  }
+
+  storeMediaFile(projectId: string, kind: "screenshot" | "video"): string | null {
+    const project = this.graph.getProject(projectId);
+    const media = this.mediaCandidate(projectId);
+    if (!project.workspacePath || !media) return null;
+    const relative = kind === "screenshot" ? media.screenshot.path : media.video.path;
+    return path.join(project.workspacePath, "production", "media", media.buildId, relative);
   }
 
   updateWelfare(projectId: string, category: WelfareCategory, status: "passed" | "blocked" | "pending", note = ""): BetaState {
@@ -583,6 +679,7 @@ export class BetaService {
     const tests = this.tests(projectId);
     const defects = this.defects(projectId);
     const rights = this.rights(projectId);
+    const storeMedia = this.mediaCandidate(projectId);
     const snapshot = {
       version: beta.version,
       projectId,
@@ -592,6 +689,15 @@ export class BetaService {
       defects: defects.map((item) => ({ id: item.id, severity: item.severity, status: item.status, summary: item.summary, dispositionNote: item.dispositionNote, regressionBuildId: item.regressionBuildId })),
       rights: rights.map((item) => ({ assetType: item.assetType, assetName: item.assetName, source: item.source, license: item.license, proofUri: item.proofUri, aiGenerated: item.aiGenerated, restriction: item.restriction })),
       materials: beta.materials,
+      storeMedia: storeMedia
+        ? {
+            buildId: build.id,
+            manifestSha256: storeMedia.manifestSha256,
+            screenshotSha256: storeMedia.screenshot.sha256,
+            videoSha256: storeMedia.video.sha256,
+            humanReview: storeMedia.humanReview
+          }
+        : null,
       welfare: beta.welfare,
       note: note.trim(),
       frozenAt

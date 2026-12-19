@@ -389,6 +389,24 @@ async function handleApi(
     response.end(readFileSync(screenshotPath));
     return;
   }
+  const storeMediaRoute = /^\/api\/beta\/media\/([^/]+)\/(screenshot|video)$/.exec(url.pathname);
+  if (storeMediaRoute && request.method === "GET") {
+    const projectId = decodeURIComponent(storeMediaRoute[1]);
+    const kind = storeMediaRoute[2] as "screenshot" | "video";
+    const mediaPath = runtime.beta.storeMediaFile(projectId, kind);
+    if (!mediaPath) {
+      sendJson(response, 404, { error: "Store media candidate is not available for the current Alpha build." });
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": kind === "screenshot" ? "image/png" : "video/x-msvideo",
+      "content-disposition": kind === "video" ? 'inline; filename="recording.avi"' : 'inline; filename="screenshot.png"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    });
+    response.end(readFileSync(mediaPath));
+    return;
+  }
   if (url.pathname === "/api/state" && request.method === "GET") {
     if (runtime.graph.getProject(projectId).archivedAt) {
       throw new Error("该项目已归档，请先在项目中心恢复后再打开。");
@@ -678,6 +696,13 @@ async function handleApi(
     const body = await readJson<{ projectId?: string; price?: string; supportPath?: string }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, { beta: runtime.beta.prepareMaterials(targetProject, { price: body.price ?? "", supportPath: body.supportPath ?? "" }), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/media/capture" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { beta: await runtime.beta.captureStoreMedia(targetProject), gates: runtime.evidence.gates(targetProject) });
     return;
   }
 

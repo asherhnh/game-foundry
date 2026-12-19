@@ -12,6 +12,7 @@ import {
   Sparkles,
   X
 } from "lucide-react";
+import { StoreMediaPreview } from "./StoreMediaPreview";
 
 export type BetaTest = {
   id: string;
@@ -72,6 +73,15 @@ export type BetaState = {
   tests: BetaTest[];
   defects: BetaDefect[];
   rights: AssetRight[];
+  media: {
+    buildId: string;
+    buildSha256: string;
+    capturedAt: string;
+    screenshot: { path: string; sha256: string; bytes: number; width: number; height: number; framesCaptured: number };
+    video: { path: string; sha256: string; bytes: number; frames: number; fps: number; durationSeconds: number };
+    manifestSha256: string;
+    humanReview: "pending";
+  } | null;
   readyToFreeze: boolean;
   freezeBlockers: string[];
 };
@@ -201,6 +211,14 @@ export function BetaRoom({
     await act("/api/beta/materials/prepare", { method: "POST", body: JSON.stringify({ projectId, price, supportPath }) }, "候选发布材料已根据真实构建与切片证据生成。");
   }
 
+  async function captureStoreMedia() {
+    await act(
+      "/api/beta/media/capture",
+      { method: "POST", body: JSON.stringify({ projectId }) },
+      "已从当前 Alpha 构建录得真实截图与视频候选；画面是否适合商店仍由你审阅。"
+    );
+  }
+
   async function setWelfare(category: string, status: "passed" | "blocked") {
     await act(
       "/api/beta/welfare",
@@ -269,7 +287,8 @@ export function BetaRoom({
 
               <section className="beta-section">
                 <div className="beta-section-title"><div><Sparkles size={18} /><strong>03 · 发布材料</strong><small>{cycle.materials.updatedAt ? "AI 候选已生成" : "尚未准备"}</small></div></div>
-                <div className="beta-material-form"><input aria-label="候选价格" disabled={frozen} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="例如 $9.99 / 免费" /><input aria-label="支持入口" disabled={frozen} value={supportPath} onChange={(event) => setSupportPath(event.target.value)} placeholder="玩家支持 URL 或联系路径" /><button disabled={frozen || working || !price.trim() || !supportPath.trim()} onClick={() => void prepareMaterials()}><Sparkles size={14} />让 AI 生成候选材料</button></div>
+                <div className="beta-material-form"><input aria-label="候选价格" disabled={frozen} value={price} onChange={(event) => setPrice(event.target.value)} placeholder="例如 $9.99 / 免费" /><input aria-label="支持入口" disabled={frozen} value={supportPath} onChange={(event) => setSupportPath(event.target.value)} placeholder="玩家支持 URL 或联系路径" /><button disabled={frozen || working || !price.trim() || !supportPath.trim()} onClick={() => void prepareMaterials()}><Sparkles size={14} />让 AI 生成候选材料</button><button disabled={frozen || working} onClick={() => void captureStoreMedia()}><Activity size={14} />{beta.media ? "重新采集真实截图/视频" : "采集真实截图/视频"}</button></div>
+                {beta.media && <div className="beta-store-media"><StoreMediaPreview key={`${beta.media.manifestSha256}-screenshot`} projectId={projectId} kind="screenshot" label={`${beta.media.screenshot.width}×${beta.media.screenshot.height}`} /><div><strong>真实视频候选 · {beta.media.video.frames} 帧 / {beta.media.video.durationSeconds}s</strong><small>截图 SHA-256 {beta.media.screenshot.sha256}</small><small>视频 SHA-256 {beta.media.video.sha256}</small><StoreMediaPreview key={`${beta.media.manifestSha256}-video`} projectId={projectId} kind="video" label={`${beta.media.video.durationSeconds}s`} /><small>状态：仅技术采集通过，审美与是否放入商店仍待你决定。</small></div></div>}
                 {cycle.materials.updatedAt ? <div className="beta-material-preview"><strong>{cycle.materials.storeName} · {cycle.materials.price}</strong><p>{cycle.materials.pitch}</p><small>隐私：{cycle.materials.privacyNotice}</small><small>热修：{cycle.materials.hotfixPlan}</small><small>回滚：{cycle.materials.rollbackPlan}</small><div>{cycle.materials.evidenceArtifacts.map((item) => <code key={item}>{item}</code>)}</div></div> : <p className="beta-empty">材料将引用真实构建 MANIFEST 与 G2 品质样例，不使用概念图或假实机。</p>}
               </section>
             </div>

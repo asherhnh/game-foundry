@@ -102,6 +102,7 @@ outputs\启动 Game Foundry.exe
 - S1/S2 不能延期或接受，只能修复后绑定真实整合构建完成回归验证；S3/S4 必须明确验证、延期或接受并留理由。
 - 资产授权台账只有来源、授权、证据位置齐全且被接受才算闭合。
 - 候选发布材料由 AI 根据项目、真实 Alpha 构建 MANIFEST 与 G2 品质样例生成；价格与支持入口由人确认，引用的产物必须实际存在。
+- **从当前 Alpha 构建采集真实商店画面**：Beta & RC Room 用锁定 Godot Movie Maker 在真实 Windows 窗口采集 PNG 原帧与最多 90 帧/30 FPS 的 AVI，写入截图/视频 SHA-256、引擎摘要、构建摘要与采集日志。界面显示真实截图和可下载录屏；技术采集通过不等于美术合格，是否进入商店仍由人决定。重采会替换该构建候选，RC 清单绑定最终画面摘要，发布材料只引用真实存在的文件。
 - 玩家福祉六类检查全部通过并写有当前构建事实记录后，才能冻结 RC。
 - 冻结生成 `<workspace>/production/rc/rc-1/RC_MANIFEST.json` 与 SHA-256，并产生独立的 `verifier` 与 `rights` 证据；G4 门通过，RC 不可原地覆盖，后续任何改动必须生成新候选。
 
@@ -278,7 +279,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
 - Worker OS 隔离已实测：AppContainer SID、0 capabilities、无网络能力、目录外读写被拒绝、API Key 未继承，超时后父子进程均终止、临时 profile 被清理。
-- 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证；分布式 Worker 调度/弹性扩容、外部美术／音频自动生产、自动商店截图／视频与带凭据的线上反馈连接器仍需后续实现。
+- 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证，以及从 Alpha 当前构建真实采集截图/视频候选；分布式 Worker 调度/弹性扩容、外部美术／音频自动生产与带凭据的线上反馈连接器仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
 
@@ -390,6 +391,7 @@ pnpm run dev:server
 - S1/S2 defects cannot be deferred or accepted; they close only as verified against a real integrated regression build. S3/S4 need an explicit verified/deferred/accepted disposition and reason.
 - A rights record closes only when source, license and proof location are present and accepted.
 - AI prepares candidate store materials from the project, real Alpha build manifest and G2 quality artifact; the human confirms price and support path. Referenced artifacts must exist.
+- **Real store-media capture from the current Alpha build**: Beta & RC Room runs the pinned Godot Movie Maker in a real Windows window to capture PNG frames and an AVI of up to 90 frames at 30 FPS. The manifest records screenshot/video SHA-256, engine digest, build digest and capture logs. The UI displays the real screenshot and exposes the recording. Technical capture does not decide aesthetics; the human still decides whether it belongs in the store. Re-capture replaces the candidate for that build, the frozen RC snapshot binds the final media hashes, and release materials reference only files that exist.
 - All six welfare checks must be passed with a current-build fact record before RC freeze.
 - Freezing writes `<workspace>/production/rc/rc-1/RC_MANIFEST.json` with a SHA-256 and emits independent `verifier` and `rights` evidence. G4 passes; the RC is immutable and any later change must create another candidate.
 
@@ -488,7 +490,7 @@ The current automated suite has 64 passing tests. Ten isolated browser smokes co
 - The R0 → G6 control plane is integrated and tested. Real Godot headless, GdUnit4, Windows rendering/input capture and Windows export pass locally with pinned engine and template hashes.
 - External publishing is the only M0 step waiting on local setup: Butler is installed, but itch credentials and a pre-created target page have not been configured. External store/community connectors are still local-inbox based rather than credentialed live integrations.
 - OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
-- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification is implemented. Distributed scheduling/elastic scaling, external art/audio generation, automated store screenshot/video production and credentialed live-feedback connectors remain future work.
+- Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, plus real store screenshot/video capture from the current Alpha build, are implemented. Distributed scheduling/elastic scaling, external art/audio generation and credentialed live-feedback connectors remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
 

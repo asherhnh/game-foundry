@@ -110,6 +110,15 @@ try {
   await page.getByRole("heading", { name: "Beta & RC Room" }).waitFor();
   await page.getByRole("button", { name: /启动 Beta & RC 验收/ }).click();
   await page.getByText("01 · 适用性测试矩阵", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "采集真实截图/视频" }).click();
+  await page.getByText(/已从当前 Alpha 构建录得真实截图与视频候选/).waitFor({ timeout: 60_000 });
+  const storeShot = page.locator(".store-media-shot img");
+  await storeShot.waitFor();
+  const shotReady = await storeShot.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0 && image.naturalHeight > 0);
+  const capturedMedia = runtime.beta.stateFor(project.id).media;
+  if (!shotReady || !capturedMedia || capturedMedia.video.frames < 30) {
+    throw new Error("Beta Room did not display a verified real store-media capture.");
+  }
 
   const firstTest = page.locator(".beta-test-list article").filter({ hasText: "构建冒烟" });
   await firstTest.locator("input").fill(`通过：${buildId} 在 Windows 11 启动、运行并退出`);
@@ -188,6 +197,8 @@ try {
         severeDefectBlockedAndVerified: true,
         assetRightsClosed: frozen.rights.length,
         candidateMaterialsPrepared: true,
+        storeMediaCaptured: true,
+        storeMediaFrames: capturedMedia.video.frames,
         welfareChecksPassed: welfareCategories.length,
         rcFrozen: true,
         rcManifestSha256: frozen.beta.manifest!.sha256,

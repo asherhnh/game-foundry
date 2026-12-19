@@ -149,7 +149,7 @@ export function createFoundry(
     aiSettings,
     options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings)
   );
-  beta = new BetaService(database, graph, evidence, production);
+  beta = new BetaService(database, graph, evidence, production, godot);
   const itch = new ItchAdapter();
   release = new ReleaseService(
     database,

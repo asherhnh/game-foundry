@@ -81,6 +81,23 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
     assert.ok(runtime.evidence.gates(project.id).find((gate) => gate.gate === "G4")!.blockers.some((item) => item.code === "GF-G4-RC"));
 
     let state = started;
+    state = await runtime.beta.captureStoreMedia(project.id);
+    assert.equal(state.media?.buildId, buildId);
+    assert.match(state.media!.screenshot.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(state.media!.screenshot.width > 0 && state.media!.screenshot.height > 0);
+    assert.ok(state.media!.screenshot.bytes > 1000);
+    assert.ok(state.media!.video.frames >= 30);
+    assert.ok(state.media!.video.durationSeconds >= 1);
+    assert.match(state.media!.video.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(existsSync(runtime.beta.storeMediaFile(project.id, "screenshot")!), true);
+    assert.equal(existsSync(runtime.beta.storeMediaFile(project.id, "video")!), true);
+    assert.ok(runtime.evidence.list(project.id).some((item) => item.report.summary.includes("真实采集商店截图")));
+    state = await runtime.beta.captureStoreMedia(project.id);
+    assert.equal(
+      runtime.evidence.list(project.id).filter((item) => item.id.startsWith(`ev:store-media:${buildId}:`)).length >= 2,
+      true
+    );
+
     for (const item of started.tests) {
       state =
         item.applicability === "required"
@@ -113,6 +130,8 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
 
     state = runtime.beta.prepareMaterials(project.id, { price: "$9.99", supportPath: "https://example.test/support" });
     assert.ok(state.beta?.materials.evidenceArtifacts.length);
+    assert.ok(state.beta?.materials.evidenceArtifacts.some((item) => item.endsWith("STORE_MEDIA_MANIFEST.json")));
+    assert.ok(state.beta?.materials.evidenceArtifacts.some((item) => item.endsWith("recording.avi")));
     assert.equal(state.beta?.materials.evidenceArtifacts.every((item) => existsSync(path.resolve(project.workspacePath!, item))), true);
 
     for (const category of welfareCategories) {
@@ -127,8 +146,13 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
     assert.ok(frozen.beta?.manifest?.sha256);
     assert.match(frozen.beta!.manifest!.sha256, /^[a-f0-9]{64}$/);
     assert.equal(existsSync(frozen.beta!.manifest!.path), true);
-    const disk = JSON.parse(readFileSync(frozen.beta!.manifest!.path, "utf8")) as { sha256: string };
+    const disk = JSON.parse(readFileSync(frozen.beta!.manifest!.path, "utf8")) as {
+      sha256: string;
+      snapshot: { storeMedia: { manifestSha256: string; screenshotSha256: string; videoSha256: string } };
+    };
     assert.equal(disk.sha256, frozen.beta!.manifest!.sha256);
+    assert.equal(disk.snapshot.storeMedia.manifestSha256, state.media!.manifestSha256);
+    assert.equal(disk.snapshot.storeMedia.videoSha256, state.media!.video.sha256);
     assert.equal(runtime.graph.getProject(project.id).stage, "G4");
     assert.equal(runtime.evidence.gates(project.id).find((gate) => gate.gate === "G4")?.status, "passed");
     assert.ok(runtime.evidence.list(project.id).some((item) => item.kind === "verifier"));

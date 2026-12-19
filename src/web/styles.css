@@ -1050,7 +1050,15 @@ nav { display: grid; gap: 5px; }
 .beta-defect-list article > div > span { margin-left: auto; color: #8f9b91; font: 12px var(--mono); }
 .beta-defect-list p { margin: 5px 0; color: #8f9b91; font-size: 12px; }
 .beta-defect-resolve { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; gap: 5px; }
-.beta-material-form { display: grid; grid-template-columns: .65fr 1.35fr auto; gap: 6px; }
+.beta-material-form { display: grid; grid-template-columns: .65fr 1.35fr auto auto; gap: 6px; }
+.beta-store-media { display: grid; grid-template-columns: minmax(220px, 1.15fr) 1fr; gap: 12px; align-items: start; margin-top: 10px; border: 1px solid #303b32; border-radius: 7px; background: #121713; padding: 10px; }
+.beta-store-media > div { display: grid; gap: 7px; align-content: start; min-width: 0; }
+.beta-store-media strong { font-size: 13px; }
+.beta-store-media small { color: #8b988e; font-size: 12px; line-height: 1.45; word-break: break-all; }
+.store-media-shot { margin: 0; display: grid; gap: 6px; }
+.store-media-shot img { display: block; width: 100%; height: auto; border: 1px solid #3c493f; border-radius: 6px; background: #0c100d; }
+.store-media-shot figcaption { color: #8b988e; font-size: 12px; }
+.store-media-video { display: inline-flex; width: fit-content; border: 1px solid #47584b; border-radius: 6px; background: #202921; color: #bed0c0; padding: 7px 9px; font-size: 12px; text-decoration: none; }
 .beta-material-preview { display: grid; gap: 6px; margin-top: 10px; border: 1px solid #303b32; border-radius: 7px; background: #141915; padding: 10px; }
 .beta-material-preview strong { font-size: 14px; }
 .beta-material-preview p { margin: 0; color: #c1c9bf; font-size: 13px; line-height: 1.45; }
@@ -1084,7 +1092,7 @@ nav { display: grid; gap: 5px; }
 }
 @media (max-width: 760px) {
   .beta-head, .beta-gate-card { flex-direction: column; align-items: flex-start; }
-  .beta-head, .beta-start-card, .beta-gate-card, .beta-test-list article, .beta-material-form, .beta-welfare-list, .beta-welfare-list article, .beta-defect-form { grid-template-columns: 1fr; }
+  .beta-head, .beta-start-card, .beta-gate-card, .beta-test-list article, .beta-material-form, .beta-store-media, .beta-welfare-list, .beta-welfare-list article, .beta-defect-form { grid-template-columns: 1fr; }
   .beta-shell { padding: 14px; }
   .beta-anchor { flex-wrap: wrap; }
   .beta-anchor code { margin-left: 0; width: 100%; }
