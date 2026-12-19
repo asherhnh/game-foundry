@@ -435,7 +435,8 @@ async function handleApi(
       research: runtime.research.stateFor(projectId),
       slice: runtime.slices.stateFor(projectId),
       production: runtime.production.stateFor(projectId),
-      beta: runtime.beta.stateFor(projectId)
+      beta: runtime.beta.stateFor(projectId),
+      release: runtime.release.stateFor(projectId)
     });
     return;
   }
@@ -669,6 +670,45 @@ async function handleApi(
     const body = await readJson<{ projectId?: string; note?: string }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;
     sendJson(response, 200, { beta: runtime.beta.freezeRC(targetProject, body.note ?? ""), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/release/start" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; version?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { release: runtime.release.startRelease(targetProject, body.version ?? "v0.1.0"), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/release/export" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; releaseId?: string }>(request);
+    if (!body.releaseId) throw new Error("releaseId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { release: await runtime.release.exportCandidate(targetProject, body.releaseId), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/release/decision" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; releaseId?: string; decision?: "go" | "no_go"; note?: string }>(request);
+    if (!body.releaseId || !body.decision) throw new Error("releaseId and decision are required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { release: runtime.release.decideGo(targetProject, body.releaseId, body.decision, body.note ?? ""), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/release/publish" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; releaseId?: string }>(request);
+    if (!body.releaseId) throw new Error("releaseId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { release: await runtime.release.publish(targetProject, body.releaseId), gates: runtime.evidence.gates(targetProject) });
+    return;
+  }
+
+  if (url.pathname === "/api/release/rollback" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; releaseId?: string }>(request);
+    if (!body.releaseId) throw new Error("releaseId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { release: await runtime.release.rollback(targetProject, body.releaseId), gates: runtime.evidence.gates(targetProject) });
     return;
   }
 

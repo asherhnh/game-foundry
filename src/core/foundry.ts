@@ -30,6 +30,7 @@ import { ResearchConnector, ResearchService } from "./research.js";
 import { SliceService } from "./slice.js";
 import { ProductionService } from "./production.js";
 import { BetaService } from "./beta.js";
+import { LocalReleaseToolkit, ReleaseService, ReleaseToolkit } from "./release.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -41,6 +42,7 @@ export type FoundryRuntime = {
   slices: SliceService;
   production: ProductionService;
   beta: BetaService;
+  release: ReleaseService;
   iterations: IterationService;
   iterationMemory: IterationMemoryService;
   experiments: ExperimentService;
@@ -72,6 +74,7 @@ export function createFoundry(
     researchConnector?: ResearchConnector;
     researchClock?: () => Date;
     productionWorker?: ProductionWorkerGateway;
+    releaseToolkit?: ReleaseToolkit;
   } = {}
 ): FoundryRuntime {
   const dataDir = path.join(rootDir, ".foundry");
@@ -82,11 +85,13 @@ export function createFoundry(
   let slices!: SliceService;
   let production!: ProductionService;
   let beta!: BetaService;
+  let release!: ReleaseService;
   const evidence = new EvidenceService(database, graph, (projectId) => ({
     ...research.gateContext(projectId),
     slice: slices?.gateContext(projectId),
     production: production?.gateContext(projectId),
-    beta: beta?.gateContext(projectId)
+    beta: beta?.gateContext(projectId),
+    release: release?.gateContext(projectId)
   }));
   slices = new SliceService(database, graph, evidence);
   const iterations = new IterationService(database, graph, evidence);
@@ -138,6 +143,15 @@ export function createFoundry(
     options.productionWorker ?? new ConfigurableProductionWorkerGateway(aiSettings)
   );
   beta = new BetaService(database, graph, evidence, production);
+  const itch = new ItchAdapter();
+  release = new ReleaseService(
+    database,
+    graph,
+    evidence,
+    production,
+    beta,
+    options.releaseToolkit ?? new LocalReleaseToolkit(godot, itch)
+  );
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -153,6 +167,7 @@ export function createFoundry(
     slices,
     production,
     beta,
+    release,
     iterations,
     iterationMemory,
     experiments,
@@ -168,7 +183,7 @@ export function createFoundry(
     grants,
     broker,
     godot,
-    itch: new ItchAdapter(),
+    itch,
     director,
     aiSettings,
     demoProjectId: DEMO_PROJECT_ID,

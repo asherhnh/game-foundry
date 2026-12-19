@@ -24,6 +24,7 @@ export type GateEvaluationContext = {
   slice?: SliceGateContext;
   production?: ProductionGateContext;
   beta?: BetaGateContext;
+  release?: ReleaseGateContext;
 };
 
 export type SliceGateContext = {
@@ -60,6 +61,14 @@ export type BetaGateContext = {
   tracked: boolean;
   started: boolean;
   rcFrozen: boolean;
+  blockers: string[];
+};
+
+export type ReleaseGateContext = {
+  tracked: boolean;
+  rcReady: boolean;
+  publishedVerified: boolean;
+  releaseId: string | null;
   blockers: string[];
 };
 
@@ -813,6 +822,32 @@ export function evaluateGates(
             beta.blockers.join(" ") || "G4 验收项尚未全部通过。",
             [],
             "处理所有 RC 阻塞后冻结候选；冻结前不得发布。"
+          )
+        );
+      }
+    }
+    if (gate === "G5" && gateContext?.release?.tracked) {
+      const release = gateContext.release;
+      if (!release.rcReady) {
+        blockers.push(
+          finding(
+            "GF-G5-RC",
+            "hard",
+            "缺少已冻结的唯一 RC",
+            "G5 只能发布通过 G4 并冻结清单的候选，不能用未冻结工作目录或口头版本发布。",
+            [],
+            "先完成 G4 Beta & RC 冻结。"
+          )
+        );
+      } else if (!release.publishedVerified) {
+        blockers.push(
+          finding(
+            "GF-G5-PUBLISH",
+            "hard",
+            "发布尚未完成或频道版本未核对",
+            release.blockers.join(" ") || "需要人工作出 GO，并在发布后回读频道版本与包哈希。",
+            [],
+            "在 Release Room 准备发布包、取得人工 GO、执行发布并确认频道状态。"
           )
         );
       }

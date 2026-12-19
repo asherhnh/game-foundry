@@ -4,6 +4,7 @@ import { CandidateVisualDelta } from "./CandidateVisualDelta";
 import { SliceRoom, type SliceState } from "./SliceRoom";
 import { ProductionRoom, type ProductionState } from "./ProductionRoom";
 import { BetaRoom, type BetaState } from "./BetaRoom";
+import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
 import {
   Activity,
   Archive,
@@ -540,6 +541,7 @@ type StatePayload = {
   slice: SliceState;
   production: ProductionState;
   beta: BetaState;
+  release: ReleaseState;
 };
 type Proposal = {
   mode: string;
@@ -581,6 +583,7 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "slice", label: "Slice Room", note: "G2 垂直切片", icon: Layers3 },
   { id: "production", label: "Production Room", note: "G3 正式生产", icon: Hammer },
   { id: "beta", label: "Beta & RC", note: "G4 验收与候选", icon: ClipboardCheck },
+  { id: "release", label: "Release Room", note: "G5 发布与回退", icon: PackageCheck },
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
@@ -641,6 +644,7 @@ function defaultViewForProject(project: ProjectSummary): View {
   if (project.stage === "G2") return "slice";
   if (project.stage === "G3") return "production";
   if (project.stage === "G4") return "beta";
+  if (project.stage === "G5" || project.stage === "G6") return "release";
   return "studio";
 }
 
@@ -2207,7 +2211,7 @@ export function App() {
             </div>
           </div>
           <div className="topbar-actions">
-            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G4" ? "G3 passed" : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
+            <div className="stage-status"><CircleDot size={14} /> {state?.project.stage === "STOPPED" ? "R0 stopped" : state?.project.stage === "R0" ? (state.research.researchApproved ? "R0 passed" : "R0 blocked") : state?.project.stage === "G6" ? "G5 published" : state?.project.stage === "G4" ? "G3 passed" : state?.project.stage === "G3" ? "G2 passed" : activeGate ? `${activeGate.gate} ${activeGate.status}` : g1 ? `G1 ${g1.status}` : "loading"}</div>
             <button className="icon-button" onClick={() => void refresh()} aria-label="刷新"><RotateCcw size={17} /></button>
           </div>
         </header>
@@ -3421,22 +3425,19 @@ export function App() {
           </div>
         )}
 
-        {view === "release" && (
-          <div className="wide-view">
-            <section className="panel release-panel">
-              <div className="section-title"><div><PackageCheck size={20} /><span><h2>Release Room</h2><p>真实执行器缺失时明确阻塞；人工 GO 绑定确切的 RC、规则版本和产物摘要。</p></span></div></div>
-              <div className="adapter-grid">
-                {state && [state.doctor.godot, state.doctor.itch].map((tool) => <div key={tool.name} className={`adapter-card ${tool.available ? "ready" : "blocked"}`}><div className="adapter-head"><span>{tool.available ? <Check size={17} /> : <X size={17} />}</span><div><small>{tool.available ? "DETECTED" : "BLOCKED"}</small><h3>{tool.name}</h3></div></div><p>{tool.detail}</p>{tool.path && <code>{tool.path}</code>}{tool.version && <span className="version-line">{tool.version}</span>}</div>)}
-              </div>
-              <div className="release-sequence">
-                <div><small>01 · M0</small><strong>验证 Godot + GdUnit4</strong><span>导入、无头测试、真实窗口截图/录屏、Windows 导出</span></div>
-                <ArrowRight size={18} />
-                <div><small>02 · M1</small><strong>Walking Skeleton</strong><span>设计补丁 → Worker → Verifier → 证据 → 门禁</span></div>
-                <ArrowRight size={18} />
-                <div><small>03 · M3</small><strong>Unlisted itch.io</strong><span>人工 GO → Butler → 哈希核对 → 一次补丁发布</span></div>
-              </div>
-            </section>
-          </div>
+        {view === "release" && state && (
+          <ReleaseRoom
+            projectId={state.project.id}
+            projectStage={state.project.stage}
+            isSample={state.project.isSample}
+            release={state.release}
+            gates={state.gates}
+            api={api}
+            refresh={refresh}
+            setBusy={setBusy}
+            setError={setError}
+            goTo={(target) => setView(target)}
+          />
         )}
 
         {view === "settings" && state && (

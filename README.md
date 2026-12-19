@@ -13,7 +13,7 @@
 
 Game Foundry 不是通用图数据库、文档系统或聊天壳。它把外部品类证据、人的立项决定和后续制作变成同一条可审计链：
 
-**R0 调研 → G0 立项 → G1 原型 → G2 垂直切片 → G3 受控生产 → G4 Beta 验收与唯一 RC 冻结 → G5 发布准入。**
+**R0 调研 → G0 立项 → G1 原型 → G2 切片 → G3 受控生产 → G4 RC → G5 人工 GO、发布与回退 → G6 线上迭代。**
 
 - AI 负责组织、生成、生产、验证、记忆和下一轮提案。
 - 人只负责意义、审美、价值判断和最终授权。
@@ -103,6 +103,17 @@ outputs\启动 Game Foundry.exe
 - 玩家福祉六类检查全部通过并写有当前构建事实记录后，才能冻结 RC。
 - 冻结生成 `<workspace>/production/rc/rc-1/RC_MANIFEST.json` 与 SHA-256，并产生独立的 `verifier` 与 `rights` 证据；G4 门通过，RC 不可原地覆盖，后续任何改动必须生成新候选。
 
+### G5 人工 GO、发布、频道核对与回退
+
+- 只有 RC 已冻结、清单文件存在且重新计算 SHA-256 一致的候选才能创建发布记录。
+- **Release Room** 先执行 Windows 导出、干净目录启动验证与包目录 tree SHA-256；失败不会进入 GO。当前机器缺少匹配的 Godot Windows 导出模板，因此真实导出会明确阻塞，不产生假发布包。
+- 人只看到一张发布决策卡：版本、包摘要、RC 摘要、最强反证、回退方案与授权范围，并明确选择 **GO / NO-GO**。
+- GO 绑定 RC 摘要、发布包摘要、频道 `windows`、可见性 `unlisted`、单次发布、允许回退与窄热修范围；RC 或包变化会使旧 GO 失效。
+- 发布只能经 Release Broker 调用 Butler；结果未知时不自动重发，只读回查频道真实版本后才允许继续。
+- 发布成功必须回读频道版本与本地一致，再写入正式发布记录与技术证据；G5 Open 门通过后项目进入 G6。
+- 第二次发布成功会把上一已发布版本标为 archived；允许回退时只重推上一哈希包并再次核对频道版本。
+- 当前本机 Godot 导出模板与 Butler/itch 凭据缺失，真实外发保持阻塞；发布控制面、GO 绑定、频道核对和回退链使用受控测试执行器完成验证。
+
 也可以手动运行：
 
 ```powershell
@@ -139,6 +150,7 @@ pnpm run dev:server
 13. **G2 Slice Room**：冻结切片合同，补齐技术、真人行为、回响、展示钩子、人工品质确认与产能，再放行到 G3。
 14. **G3 Production Room**：工作单 → 受限 Worker 隔离文件包 → Integrator 候选构建 → 独立 Verifier 清单与 Godot 无头复验 → 不可变构建 → Alpha 冻结。
 15. **G4 Beta & RC**：闭合测试矩阵、S1–S4、资产授权、真实发布候选材料与玩家福祉，冻结唯一 RC 清单。
+16. **G5 Release Room**：导出与干净目录验证 → 人工 GO/NO-GO → Broker 发布 → 频道版本核对 → 不可变发布记录与回退链。
 
 ### 已实现的核心能力
 
@@ -149,6 +161,7 @@ pnpm run dev:server
 - G2 合同、技术检查、真人行为/回响、展示钩子、品质文件摘要、产能预测和 G2 门共同决定是否进入正式生产。
 - G3 WorkOrder、Capability Grant、Job、AgentRun、独立 Verifier、不可变构建、占位替换与 Beta 风险测试共同冻结 Alpha。
 - G4 适用性测试、缺陷处置、授权台账、发布材料、玩家福祉和 RC 清单共同决定能否进入发布阶段。
+- G5 人工 GO、包摘要、Broker 发布、频道回读、归档和回退共同决定是否完成正式发布。
 - `hard`、`warning`、`advisory` 三层规则；趣味和审美不编码成自动通过规则。
 - 全图确定性重算；规则版本和代码摘要锁定。
 - Design Health 不使用伪精确总分，只报告 `covered / thin / missing`、具体缺口和修复动作。
@@ -215,7 +228,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 58 项自动测试
+pnpm test                 # 当前 59 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -228,20 +241,21 @@ pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决�
 pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质、产能与进入 G3
 pnpm run smoke:production-ui     # G3 WorkOrder、隔离 Worker、Godot 验证、不可变构建与 Alpha 冻结
 pnpm run smoke:beta-ui           # G4 测试矩阵、缺陷、授权、发布材料、福祉与唯一 RC
+pnpm run smoke:release-ui        # G5 导出、人工 GO、发布、频道核对与回退
 
 pnpm run dev:server
 pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已完整打通 R0 调研 → G0 确认 → G1 核心迭代 → G2 垂直切片 → G3 受控正式生产 → G4 Beta 验收与唯一 RC 冻结；G5 实际发布与 G6 线上运营仍待实现。
+- 已打通 R0 → G5 发布控制面：R0/G0/G1/G2/G3/G4 已贯通，G5 的导出、人工 GO、发布、频道核对与回退链已实现并由受控执行器验证；G6 线上迭代仍待实现。
 - 已检测到本地 Godot 4.7.2，版本匹配。
-- 缺少匹配的 Windows 导出模板，Windows 导出保持阻塞。
-- 缺少 Butler、itch 项目和凭据，公开发布保持阻塞。
+- 缺少匹配的 Windows 导出模板，真实 Windows 导出保持阻塞。
+- 缺少 Butler、itch 项目和凭据，真实 unlisted itch 发布保持阻塞。
 - Windows 低权限 OS 沙箱／默认无外网 Worker 尚未验证；Git worktree 不是安全沙箱。
 - 发布、外部美术／音频生产链、商店、线上运营后置。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
@@ -356,6 +370,17 @@ pnpm run dev:server
 - All six welfare checks must be passed with a current-build fact record before RC freeze.
 - Freezing writes `<workspace>/production/rc/rc-1/RC_MANIFEST.json` with a SHA-256 and emits independent `verifier` and `rights` evidence. G4 passes; the RC is immutable and any later change must create another candidate.
 
+### G5 human GO, publish verification and rollback
+
+- A release record can start only from a frozen RC whose manifest exists and whose recomputed SHA-256 matches.
+- **Release Room** first performs Windows export, clean-directory launch verification and package tree SHA-256; failures never reach GO. This machine lacks matching Windows export templates, so real export is explicitly blocked and no fake package is produced.
+- The human sees one release decision card with version, package/RC digests, strongest counterargument, rollback plan and exact authorization scope, then chooses **GO / NO-GO**.
+- GO is bound to the RC digest, package digest, `windows` channel, `unlisted` visibility, one publish, rollback permission and a narrow hotfix scope. RC or package changes invalidate GO.
+- Publish happens only through Release Broker calling Butler. Unknown outcomes are never auto-retried; channel state must be read back first.
+- Success requires the channel version to match the signed local version before a release record and technical evidence are finalized. G5 passes and the project moves to G6.
+- Publishing a second version archives the previous published build; rollback re-pushes that previous package and re-verifies the channel version.
+- Real external publishing remains blocked here because Godot export templates and Butler/itch credentials are absent. The release control plane, GO binding, channel verification and rollback chain are verified through the controlled test toolkit.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -386,7 +411,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 
 ### Core loop
 
-`R0 research → G0 charter → G1 Godot iteration → G2 slice evidence → G3 WorkOrder → scoped Worker → Integrator → independent Verifier → immutable Alpha → G4 tests/defects/rights/materials/welfare → immutable RC manifest`
+`R0 research → G0 charter → G1 Godot iteration → G2 slice → G3 WorkOrder/scoped Worker/independent Verifier/immutable Alpha → G4 tests/defects/rights/materials/welfare/RC → G5 export → human GO → Broker publish → channel verification/rollback → G6`
 
 ### Key guarantees
 
@@ -414,17 +439,18 @@ pnpm run smoke:research-ui
 pnpm run smoke:slice-ui
 pnpm run smoke:production-ui
 pnpm run smoke:beta-ui
+pnpm run smoke:release-ui
 pnpm run smoke:pulse-ui
 pnpm run smoke:tournament-ui
 pnpm run doctor
 pnpm run m0
 ```
 
-The current automated suite has 58 passing tests. Eight isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 59 passing tests. Nine isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 production/Alpha freeze, G4 Beta/RC freeze, G5 release/rollback, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
-- R0 research → G0 confirmation → G1 core iteration → G2 slice readiness → G3 controlled production → G4 Beta acceptance and RC freeze is integrated. G5 real release and G6 live operations remain to be built.
+- R0 → G5 release control plane is integrated: R0/G0/G1/G2/G3/G4 are connected and G5 export, human GO, publish verification and rollback are implemented and tested with the controlled toolkit. Real external export/publish remain blocked by missing local templates/Butler credentials; G6 live operations remain to be built.
 - Godot 4.7.2 is detected; matching Windows export templates are missing.
 - Butler / itch credentials and channel are missing; publishing remains blocked.
 - OS-level low-privilege Worker isolation and default no-network execution are not yet verified. Git worktrees are not a sandbox.

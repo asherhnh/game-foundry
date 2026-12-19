@@ -629,6 +629,18 @@ export class FoundryDatabase {
     this.ensureColumn("defects", "details", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("defects", "disposition_note", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("defects", "build_id", "TEXT");
+    this.ensureColumn("releases", "package_dir", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("releases", "package_sha256", "TEXT");
+    this.ensureColumn("releases", "archive_path", "TEXT");
+    this.ensureColumn("releases", "archive_sha256", "TEXT");
+    this.ensureColumn("releases", "channel", "TEXT NOT NULL DEFAULT 'windows'");
+    this.ensureColumn("releases", "visibility", "TEXT NOT NULL DEFAULT 'unlisted'");
+    this.ensureColumn("releases", "published_at", "TEXT");
+    this.ensureColumn("releases", "external_version", "TEXT");
+    this.ensureColumn("releases", "rollback_release_id", "TEXT");
+    this.ensureColumn("releases", "notes", "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("releases", "rc_manifest_sha256", "TEXT");
+    this.ensureColumn("releases", "updated_at", "TEXT");
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_observations_source_session ON observations(source_session_id) WHERE source_session_id IS NOT NULL"
     );
