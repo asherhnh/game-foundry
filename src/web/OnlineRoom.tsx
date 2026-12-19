@@ -84,6 +84,15 @@ export function OnlineRoom({ projectId, isSample, online, gates, api, refresh, s
   const current = online.currentRelease;
   const currentObservation = current ? online.observations.find((item) => item.releaseId === current.id) : null;
   const g6 = gates.find((gate) => gate.gate === "G6");
+  const dockTitle = g6?.status === "passed" ? "线上迭代闭环已通过" : current ? "G6 仍在收集线上证据" : "等待 G5 发布与频道核对";
+  const dockSummary =
+    g6?.status === "passed"
+      ? "已发布版本、观察窗口、事件止损与下一动作形成闭环。"
+      : g6?.blockers.length
+        ? `${g6.blockers.length} 项阻塞 · ${g6.blockers[0].title}：${g6.blockers[0].message}`
+        : current
+          ? "观察、反馈分诊与关键事件止损均在线进行；新内容与价值判断仍回到人。"
+          : online.blockers[0] ?? "先完成发布与频道回读，Online Room 才有可观察对象。";
 
   async function act(path: string, init: RequestInit, success: string) {
     setBusy(true);
@@ -172,14 +181,15 @@ export function OnlineRoom({ projectId, isSample, online, gates, api, refresh, s
   }
 
   return (
-    <div className="wide-view online-view">
-      <section className="panel online-shell">
+    <div className="wide-view online-view room-workbench">
+      <section className="panel online-shell room-shell">
         <div className="online-head">
           <div><small>G6 · LIVE FEEDBACK &amp; ITERATION</small><h2>Online Room</h2><p>线上反馈先成为可证伪问题，再决定接受、暂缓、拒绝或补证据。S1/S2 事件优先自动回退止损；只有批准清单内的阻断与数据损坏可以走窄热修，新内容、价格和价值立场必须回到人。</p></div>
           <span className={`online-status ${online.observationVerified ? "passed" : current ? "active" : "blocked"}`}>{online.observationVerified ? "观察窗口已通过" : current ? `线上版本 ${current.version}` : "尚无已核对发布"}</span>
         </div>
         {isSample && <div className="online-note"><CircleAlert size={16} />示例项目只读。</div>}
         {message && <div className="online-message"><Check size={15} />{message}</div>}
+        <div className="room-scroll">
         {!current && <div className="online-start-card"><ShieldAlert size={26} /><div><h3>先完成 G5 发布与频道核对</h3><p>{online.blockers.join(" ")}</p></div></div>}
 
         {current && (
@@ -224,6 +234,17 @@ export function OnlineRoom({ projectId, isSample, online, gates, api, refresh, s
             <section className="online-gate-card"><div><small>G6 GATE</small><h3>{g6?.status === "passed" ? "线上迭代闭环已通过" : "G6 仍被阻塞"}</h3>{g6?.status !== "passed" && g6?.blockers.length ? <ul>{g6.blockers.map((item) => <li key={item.code}><CircleAlert size={14} /><span><b>{item.title}</b>{item.message}</span></li>)}</ul> : <p>已发布版本、观察窗口、事件止损与下一动作形成闭环。</p>}</div></section>
           </>
         )}
+        </div>
+        <div className="room-command-dock">
+          <div className="room-dock-copy">
+            <small>G6 GATE · LIVE LOOP</small>
+            <strong>{dockTitle}</strong>
+            <span>{dockSummary}</span>
+          </div>
+          <div className="room-dock-actions">
+            {g6?.status === "passed" ? <span className="room-dock-state done"><Check size={14} />闭环已通过</span> : currentObservation?.status === "watching" ? <span className="room-dock-state waiting"><Clock3 size={14} />观察窗口进行中</span> : <span className="room-dock-state waiting">等待线上证据</span>}
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -103,13 +103,20 @@ try {
         if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue;
         if (element.children.length === 0) sizes.push(parseFloat(style.fontSize));
       }
-      return { minimumFont: Math.min(...sizes), horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+      const dock = document.querySelector<HTMLElement>(".room-command-dock")?.getBoundingClientRect();
+      return {
+        minimumFont: Math.min(...sizes),
+        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        documentOverflowY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
+        dockBottom: dock ? Math.round(dock.bottom) : null
+      };
     });
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Beta & RC Room" }).waitFor();
   await page.getByRole("button", { name: /启动 Beta & RC 验收/ }).click();
   await page.getByText("01 · 适用性测试矩阵", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: /材料与媒体/ }).click();
   await page.getByRole("button", { name: "采集真实截图/视频" }).click();
   await page.getByText(/已从当前 Alpha 构建录得真实截图与视频候选/).waitFor({ timeout: 60_000 });
   const storeShot = page.locator(".store-media-shot img");
@@ -122,6 +129,7 @@ try {
   const inbox = path.join(project.workspacePath!, "assets", "inbox");
   mkdirSync(inbox, { recursive: true });
   copyFileSync(runtime.beta.storeMediaFile(project.id, "screenshot")!, path.join(inbox, "store-candidate.png"));
+  await page.getByRole("tab", { name: /AI 素材/ }).click();
   await page.getByRole("button", { name: "扫描 assets/inbox" }).click();
   await page.getByText("素材收件箱已扫描：技术校验与清理结果已更新。", { exact: true }).waitFor();
   await page.getByAltText("store-candidate.png 清理后候选").waitFor();
@@ -136,6 +144,7 @@ try {
     throw new Error("Asset inbox candidate did not pass through independent screening and human acceptance.");
   }
 
+  await page.getByRole("tab", { name: /测试矩阵/ }).click();
   const firstTest = page.locator(".beta-test-list article").filter({ hasText: "构建冒烟" });
   await firstTest.locator("input").fill(`通过：${buildId} 在 Windows 11 启动、运行并退出`);
   await firstTest.getByRole("button", { name: "通过" }).click();
@@ -153,6 +162,7 @@ try {
     );
   }
 
+  await page.getByRole("tab", { name: /缺陷/ }).click();
   await page.getByLabel("缺陷摘要").fill("首次启动黑屏");
   await page.getByLabel("缺陷等级").selectOption("S1");
   await page.getByLabel("缺陷详情").fill("Windows 11 首次启动阻断");
@@ -174,12 +184,14 @@ try {
       accepted: true
     });
   }
+  await page.getByRole("tab", { name: /材料与媒体/ }).click();
   await page.getByRole("button", { name: /让 AI 生成候选材料/ }).click();
   await page.getByText("候选发布材料已根据真实构建与切片证据生成。", { exact: true }).waitFor();
   for (const category of welfareCategories) {
     runtime.beta.updateWelfare(project.id, category, "passed", "当前候选构建无该类阻断；最终发布前再核对。");
   }
   await page.getByRole("button", { name: "刷新" }).click();
+  await page.getByRole("tab", { name: /G4 验收/ }).click();
   await page.getByRole("heading", { name: "RC 可以冻结" }).waitFor();
   if (process.env.FOUNDRY_SCREENSHOT_DIR) {
     await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "beta-room.png"), fullPage: true });
@@ -187,6 +199,11 @@ try {
   const desktop = await inspectLayout();
   if (desktop.minimumFont < 12) throw new Error(`Beta Room text is too small: ${desktop.minimumFont}px`);
   if (desktop.horizontalOverflow > 2) throw new Error(`Beta Room overflows by ${desktop.horizontalOverflow}px.`);
+  if (desktop.documentOverflowY > 2) throw new Error(`Beta Room scrolls the document: ${JSON.stringify(desktop)}`);
+  const freezeBox = await page.getByRole("button", { name: /冻结唯一 RC/ }).boundingBox();
+  if (!freezeBox || freezeBox.y < 0 || freezeBox.y + freezeBox.height > 1000) {
+    throw new Error(`Beta Room gate action is not visible in the first viewport: ${JSON.stringify(freezeBox)}`);
+  }
   await page.getByRole("button", { name: /冻结唯一 RC/ }).click();
   await page.getByText("唯一 RC 已冻结", { exact: true }).first().waitFor();
   const frozen = runtime.beta.stateFor(project.id);
@@ -203,6 +220,10 @@ try {
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Beta Room text is too small: ${laptop.minimumFont}px`);
   if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Beta Room overflows by ${laptop.horizontalOverflow}px.`);
+  if (laptop.documentOverflowY > 2) throw new Error(`Laptop Beta Room scrolls the document: ${JSON.stringify(laptop)}`);
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "beta-room-laptop.png") });
+  }
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
   process.stdout.write(
     `${JSON.stringify(

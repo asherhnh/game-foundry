@@ -31,6 +31,7 @@ import {
   Hammer,
   MessageSquareText,
   PackageCheck,
+  PanelRightOpen,
   Pencil,
   Play,
   Plus,
@@ -724,6 +725,7 @@ export function App() {
     }
   ]);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [proposalPrompt, setProposalPrompt] = useState("");
   const [layerPrompt, setLayerPrompt] = useState("");
   const [previewFindings, setPreviewFindings] = useState<Finding[]>([]);
@@ -748,6 +750,10 @@ export function App() {
   const requestedReviewsRef = useRef<Set<string>>(new Set());
   const messagesRef = useRef<HTMLDivElement>(null);
   const projectModalRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (proposal) setInspectorOpen(true);
+  }, [proposal]);
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(path, {
@@ -2422,9 +2428,10 @@ export function App() {
         )}
 
         {view === "studio" && (
-          <div className="studio-grid">
+          <div className={`studio-grid ${inspectorOpen ? "inspector-open" : ""}`}>
+            <button type="button" className="studio-inspector-backdrop" aria-label="关闭验收与方案面板" onClick={() => setInspectorOpen(false)} />
             <section className="chat-panel panel">
-              <div className="panel-heading"><div><MessageSquareText size={17} /><span>Director</span></div><small>one question · evidence first</small></div>
+              <div className="panel-heading"><div><MessageSquareText size={17} /><span>Director</span></div><small>evidence first</small></div>
               <div className="messages" ref={messagesRef}>
                 {messages.map((item) => <div key={item.id} className={`message ${item.role}`}><span>{item.role === "assistant" ? "D" : "YOU"}</span><p>{item.text}</p></div>)}
                 {busy && <div className="thinking"><Sparkles size={15} /><span>Director is compiling a structured change…</span></div>}
@@ -2451,7 +2458,13 @@ export function App() {
             </section>
 
             <section className="canvas-panel panel">
-              <div className="panel-heading"><div><Boxes size={17} /><span>Local impact map</span></div><small>{affectedIds.size ? `${affectedIds.size} affected` : "select a node"}</small></div>
+              <div className="panel-heading">
+                <div><Boxes size={17} /><span>Local impact map</span></div>
+                <div className="panel-heading-tools">
+                  <small>{affectedIds.size ? `${affectedIds.size} affected` : "select a node"}</small>
+                  <button type="button" className="studio-inspector-toggle" aria-label="打开验收与方案面板" onClick={() => setInspectorOpen(true)}><PanelRightOpen size={15} />方案 / 门禁</button>
+                </div>
+              </div>
               <div className="projection-tabs">
                 {["Player experience", "System edges", "Production deps", "Evidence coverage"].map((label, index) => <button key={label} className={index === 1 ? "active" : ""} disabled={index !== 1} title={index === 1 ? "当前可用的局部系统关系投影" : "该投影尚未实现，暂不提供假切换"}>{label}</button>)}
               </div>
@@ -2497,7 +2510,13 @@ export function App() {
             </section>
 
             <aside className="inspector panel">
-              <div className="panel-heading"><div><ShieldCheck size={17} /><span>{proposal ? "Director proposal" : "Gate & evidence"}</span></div><small>{proposal ? `${Math.round(proposal.patch.confidence * 100)}% confidence` : `rev ${state?.project.revision ?? "—"}`}</small></div>
+              <div className="panel-heading">
+                <div><ShieldCheck size={17} /><span>{proposal ? "Director proposal" : "Gate & evidence"}</span></div>
+                <div className="panel-heading-tools">
+                  <small>{proposal ? `${Math.round(proposal.patch.confidence * 100)}% confidence` : `rev ${state?.project.revision ?? "—"}`}</small>
+                  <button type="button" className="studio-inspector-close" aria-label="关闭验收与方案面板" onClick={() => setInspectorOpen(false)}><X size={16} /></button>
+                </div>
+              </div>
               {proposal ? (
                 <div className="proposal">
                   <div className="proposal-title"><span>PROPOSED PATCH</span><h2>{proposal.patch.title}</h2><p>{proposal.patch.rationale}</p></div>

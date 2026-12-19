@@ -86,7 +86,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors: string[] = []; page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); }); page.on("pageerror", (error) => errors.push(error.message));
-  const inspect = () => page.evaluate(() => { const sizes: number[] = []; for (const element of Array.from(document.querySelectorAll<HTMLElement>("body *"))) { const style = getComputedStyle(element); if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue; if (element.children.length === 0) sizes.push(parseFloat(style.fontSize)); } return { minimumFont: Math.min(...sizes), horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) }; });
+  const inspect = () => page.evaluate(() => { const sizes: number[] = []; for (const element of Array.from(document.querySelectorAll<HTMLElement>("body *"))) { const style = getComputedStyle(element); if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue; if (element.children.length === 0) sizes.push(parseFloat(style.fontSize)); } const dock = document.querySelector<HTMLElement>(".room-command-dock")?.getBoundingClientRect(); return { minimumFont: Math.min(...sizes), horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth), documentOverflowY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight), dockBottom: dock ? Math.round(dock.bottom) : null }; });
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Online Room" }).waitFor();
@@ -131,9 +131,9 @@ try {
   onlineState = runtime.online.stateFor(project.id);
   if (!onlineState.observationVerified || runtime.evidence.gates(project.id).find((gate) => gate.gate === "G6")?.status !== "passed") throw new Error("G6 did not pass after observation window.");
   if (process.env.FOUNDRY_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "online-room.png"), fullPage: true });
-  const desktop = await inspect(); if (desktop.minimumFont < 12 || desktop.horizontalOverflow > 2) throw new Error(`Desktop Online layout invalid: ${JSON.stringify(desktop)}`);
+  const desktop = await inspect(); if (desktop.minimumFont < 12 || desktop.horizontalOverflow > 2 || desktop.documentOverflowY > 2) throw new Error(`Desktop Online layout invalid: ${JSON.stringify(desktop)}`);
   await page.setViewportSize({ width: 1100, height: 820 }); await page.reload({ waitUntil: "domcontentloaded" }); await page.getByRole("heading", { name: "Online Room" }).waitFor();
-  const laptop = await inspect(); if (laptop.minimumFont < 12 || laptop.horizontalOverflow > 2) throw new Error(`Laptop Online layout invalid: ${JSON.stringify(laptop)}`);
+  const laptop = await inspect(); if (laptop.minimumFont < 12 || laptop.horizontalOverflow > 2 || laptop.documentOverflowY > 2) throw new Error(`Laptop Online layout invalid: ${JSON.stringify(laptop)}`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
   process.stdout.write(`${JSON.stringify({ ok: true, externalFeedbackSynced: true, feedbackRegistered: true, acceptedFeedbackCreatedFalsifiableQuestion: true, directorHandoffWorked: true, criticalDataLossIncidentRolledBack: true, restoredChannel: "v0.1.0", observationWindowClosedPassed: true, g6GatePassed: true, minimumVisibleFontPx: desktop.minimumFont, laptopOverflowPx: laptop.horizontalOverflow }, null, 2)}\n`);
 } finally {

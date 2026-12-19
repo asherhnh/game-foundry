@@ -84,8 +84,59 @@ try {
   await page.getByRole("button", { name: /发送/ }).click();
   await page.getByText("Director 通道已恢复，模型方案已返回。", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByRole("heading", { name: "Director 通道恢复验证" }).waitFor();
+  const inspectStudio = () =>
+    page.evaluate(() => {
+      const grid = document.querySelector<HTMLElement>(".studio-grid")!;
+      const chat = document.querySelector<HTMLElement>(".chat-panel")!;
+      const canvas = document.querySelector<HTMLElement>(".canvas-panel")!;
+      const inspector = document.querySelector<HTMLElement>(".inspector")!;
+      const toggle = document.querySelector<HTMLButtonElement>(".studio-inspector-toggle")!;
+      const inspectorStyle = getComputedStyle(inspector);
+      const inspectorRect = inspector.getBoundingClientRect();
+      const toggleStyle = getComputedStyle(toggle);
+      const toggleRect = toggle.getBoundingClientRect();
+      return {
+        documentScrollHeight: document.documentElement.scrollHeight,
+        viewportHeight: window.innerHeight,
+        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        gridWidth: Math.round(grid.getBoundingClientRect().width),
+        chatWidth: Math.round(chat.getBoundingClientRect().width),
+        canvasWidth: Math.round(canvas.getBoundingClientRect().width),
+        inspectorVisible: inspectorStyle.display !== "none" && inspectorStyle.visibility !== "hidden" && inspectorRect.width > 0 && inspectorRect.height > 0,
+        inspectorWidth: Math.round(inspectorRect.width),
+        toggleVisible: toggleStyle.display !== "none" && toggleStyle.visibility !== "hidden" && toggleRect.width > 0 && toggleRect.height > 0
+      };
+    });
+  const desktopLayout = await inspectStudio();
+  if (desktopLayout.documentScrollHeight > desktopLayout.viewportHeight + 2) {
+    throw new Error(`Director Studio scrolls the document on desktop: ${JSON.stringify(desktopLayout)}`);
+  }
+  if (desktopLayout.horizontalOverflow > 2 || !desktopLayout.inspectorVisible) {
+    throw new Error(`Director Studio desktop layout is invalid: ${JSON.stringify(desktopLayout)}`);
+  }
+  if (process.env.FOUNDRY_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "director-studio.png") });
+  }
+  await page.setViewportSize({ width: 1100, height: 820 });
+  await page.getByRole("button", { name: "关闭验收与方案面板" }).last().click();
+  let laptopLayout = await inspectStudio();
+  if (!laptopLayout.toggleVisible || laptopLayout.inspectorVisible) {
+    throw new Error(`Director Studio laptop inspector did not close cleanly: ${JSON.stringify(laptopLayout)}`);
+  }
+  await page.getByRole("button", { name: "打开验收与方案面板" }).click();
+  laptopLayout = await inspectStudio();
+  if (
+    laptopLayout.documentScrollHeight > laptopLayout.viewportHeight + 2 ||
+    laptopLayout.horizontalOverflow > 2 ||
+    !laptopLayout.inspectorVisible ||
+    laptopLayout.chatWidth < 260 ||
+    laptopLayout.canvasWidth < 400
+  ) {
+    throw new Error(`Director Studio laptop layout is invalid: ${JSON.stringify(laptopLayout)}`);
+  }
+  await page.getByRole("button", { name: /直接提交主线修订/ }).waitFor();
   if (errors.length) throw new Error(`Director UI browser errors:\n${errors.join("\n")}`);
-  process.stdout.write(`${JSON.stringify({ ok: true, userMessageVisible: true, assistantReplyVisible: true, structuredPatchVisible: true }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: true, userMessageVisible: true, assistantReplyVisible: true, structuredPatchVisible: true, desktopLayout, laptopLayout }, null, 2)}\n`);
 } finally {
   if (browser) await browser.close();
   if (server?.listening) await new Promise<void>((resolve) => server!.close(() => resolve()));

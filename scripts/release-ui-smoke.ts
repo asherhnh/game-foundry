@@ -91,7 +91,13 @@ try {
       if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue;
       if (element.children.length === 0) sizes.push(parseFloat(style.fontSize));
     }
-    return { minimumFont: Math.min(...sizes), horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
+    const dock = document.querySelector<HTMLElement>(".room-command-dock")?.getBoundingClientRect();
+    return {
+      minimumFont: Math.min(...sizes),
+      horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      documentOverflowY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
+      dockBottom: dock ? Math.round(dock.bottom) : null
+    };
   });
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
@@ -109,6 +115,7 @@ try {
   const desktop = await inspectLayout();
   if (desktop.minimumFont < 12) throw new Error(`Release Room text is too small: ${desktop.minimumFont}px`);
   if (desktop.horizontalOverflow > 2) throw new Error(`Release Room overflows by ${desktop.horizontalOverflow}px.`);
+  if (desktop.documentOverflowY > 2) throw new Error(`Release Room scrolls the document: ${JSON.stringify(desktop)}`);
   let state = runtime.release.stateFor(project.id);
   if (state.activeRelease?.status !== "published" || toolkit.channelVersion !== "v0.1.0" || runtime.graph.getProject(project.id).stage !== "G6") throw new Error("First release did not publish and verify.");
   if (runtime.evidence.gates(project.id).find((gate) => gate.gate === "G5")?.status !== "passed") throw new Error("G5 gate did not pass after publish.");
@@ -132,6 +139,7 @@ try {
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Release Room text is too small: ${laptop.minimumFont}px`);
   if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Release Room overflows by ${laptop.horizontalOverflow}px.`);
+  if (laptop.documentOverflowY > 2) throw new Error(`Laptop Release Room scrolls the document: ${JSON.stringify(laptop)}`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
   process.stdout.write(`${JSON.stringify({ ok: true, exportedAndVerified: true, humanGo: true, publishedUnlistedWindows: true, channelVersionVerified: true, firstVersion: "v0.1.0", secondVersion: "v0.2.0", rollbackRestored: "v0.1.0", stageAfterPublish: "G6", g5GatePassed: true, minimumVisibleFontPx: desktop.minimumFont, laptopOverflowPx: laptop.horizontalOverflow }, null, 2)}\n`);
 } finally {

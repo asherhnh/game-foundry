@@ -143,9 +143,12 @@ try {
         if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue;
         if (element.children.length === 0) sizes.push(parseFloat(style.fontSize));
       }
+      const dock = document.querySelector<HTMLElement>(".room-command-dock")?.getBoundingClientRect();
       return {
         minimumFont: Math.min(...sizes),
-        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        documentOverflowY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
+        dockBottom: dock ? Math.round(dock.bottom) : null
       };
     });
 
@@ -156,7 +159,8 @@ try {
   await page.getByRole("button", { name: /启动 G2 垂直切片/ }).click();
   await page.getByText("01 · 切片合同", { exact: true }).waitFor();
   await page.getByRole("button", { name: /冻结切片合同/ }).click();
-  await page.getByText(/已冻结 ·/).waitFor();
+  await page.getByText("切片合同已冻结；现在可以记录真实检查、回响、品质样例与产能。", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: /技术与玩家证据/ }).click();
 
   const echoExperiment = runtime.experiments.create({
     projectId: project.id,
@@ -222,6 +226,7 @@ try {
       quote: "会告诉朋友，这是在爆掉边缘决定何时释放的小游戏。"
     });
   }
+  await page.getByRole("tab", { name: /最终品质样例/ }).click();
   const samplePath = path.join(project.workspacePath!, "labs", "vertical-slice", "final-quality.png");
   mkdirSync(path.dirname(samplePath), { recursive: true });
   writeFileSync(samplePath, "real-slice-final-quality-artifact-v1", "utf8");
@@ -231,10 +236,12 @@ try {
   await page.getByLabel("品质确认备注").fill("接受该品质样例作为正式生产基线");
   await page.getByRole("button", { name: /接受品质样例/ }).click();
   await page.getByText("人已接受最终品质样例", { exact: false }).waitFor();
+  await page.getByRole("tab", { name: /产能与可砍顺序/ }).click();
   await page.getByRole("button", { name: /保存并重算产能/ }).click();
   await page.getByText(/正常预测已超产能|在可用产能内/).waitFor();
 
   await page.getByRole("button", { name: "刷新" }).click();
+  await page.getByRole("tab", { name: /G2 验收/ }).click();
   await page.getByRole("heading", { name: "所有 G2 验收条件已成立" }).waitFor();
   if (process.env.FOUNDRY_SCREENSHOT_DIR) {
     await page.screenshot({
@@ -245,6 +252,11 @@ try {
   const desktop = await inspectLayout();
   if (desktop.minimumFont < 12) throw new Error(`Slice Room text is too small: ${desktop.minimumFont}px`);
   if (desktop.horizontalOverflow > 2) throw new Error(`Slice Room overflows by ${desktop.horizontalOverflow}px.`);
+  if (desktop.documentOverflowY > 2) throw new Error(`Slice Room scrolls the document: ${JSON.stringify(desktop)}`);
+  const advanceBox = await page.getByRole("button", { name: /放行 G2 并进入 G3/ }).boundingBox();
+  if (!advanceBox || advanceBox.y < 0 || advanceBox.y + advanceBox.height > 1000) {
+    throw new Error(`Slice Room gate action is not visible in the first viewport: ${JSON.stringify(advanceBox)}`);
+  }
   await page.getByRole("button", { name: /放行 G2 并进入 G3/ }).click();
   await page.getByText("G2 已通过 · 已进入 G3", { exact: true }).waitFor();
 
@@ -261,6 +273,7 @@ try {
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Slice Room text is too small: ${laptop.minimumFont}px`);
   if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Slice Room overflows by ${laptop.horizontalOverflow}px.`);
+  if (laptop.documentOverflowY > 2) throw new Error(`Laptop Slice Room scrolls the document: ${JSON.stringify(laptop)}`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
 
   process.stdout.write(

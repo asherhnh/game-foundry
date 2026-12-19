@@ -14,6 +14,7 @@ import {
   TestTube2,
   X
 } from "lucide-react";
+import { RoomTabs, type RoomTabItem } from "./RoomTabs";
 
 export type SliceContract = {
   name: string;
@@ -150,6 +151,8 @@ const emptyContract: SliceContract = {
   commercialOrPublic: true
 };
 
+type SliceTab = "contract" | "evidence" | "quality" | "capacity" | "gate";
+
 function numberOrNull(value: string): number | null {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -225,6 +228,26 @@ export function SliceRoom({
   const g2 = gates.find((gate) => gate.gate === "G2");
   const contractLocked = Boolean(current && current.status !== "draft");
   const finalized = current?.status === "approved";
+  const evidenceReady = slice.technicalVerified && slice.behaviorVerified && slice.echoVerified && (slice.hook.verified || !slice.hook.required);
+  const capacityReady = Boolean(slice.capacity?.valid && !slice.capacity.overCapacity);
+  const recommendedTab: SliceTab = !current || current.status === "draft"
+    ? "contract"
+    : !evidenceReady
+      ? "evidence"
+      : !slice.qualityApproved
+        ? "quality"
+        : !capacityReady
+          ? "capacity"
+          : "gate";
+  const [activeTab, setActiveTab] = useState<SliceTab>(recommendedTab);
+
+  const tabs: RoomTabItem<SliceTab>[] = [
+    { id: "contract", label: "切片合同", status: current?.status === "draft" ? "草案" : "已冻结", tone: current?.status === "draft" ? "attention" : "done" },
+    { id: "evidence", label: "技术与玩家证据", status: evidenceReady ? "已闭合" : "待验证", tone: evidenceReady ? "done" : "blocked" },
+    { id: "quality", label: "最终品质样例", status: slice.qualityApproved ? "已接受" : "待人判", tone: slice.qualityApproved ? "done" : "attention" },
+    { id: "capacity", label: "产能与可砍顺序", status: capacityReady ? "可承受" : slice.capacity?.valid ? "超产能" : "待计算", tone: capacityReady ? "done" : "blocked" },
+    { id: "gate", label: "G2 验收", status: g2?.status === "passed" ? "可放行" : `${g2?.blockers.length ?? 0} 阻塞`, tone: g2?.status === "passed" ? "done" : "blocked" }
+  ];
 
   async function act(path: string, init: RequestInit, success: string) {
     setBusy(true);
@@ -329,8 +352,8 @@ export function SliceRoom({
   }
 
   return (
-    <div className="wide-view slice-view">
-      <section className="panel slice-panel">
+    <div className="wide-view slice-view room-workbench">
+      <section className="panel slice-panel room-shell">
         <div className="slice-head">
           <div>
             <small>G2 · VERTICAL SLICE</small>
@@ -344,25 +367,30 @@ export function SliceRoom({
         {message && <div className="slice-message"><Check size={15} />{message}</div>}
 
         {!isSample && !current && (
-          <div className="slice-start-card">
-            <Layers3 size={28} />
-            <div>
-              <h3>先让 G1 无硬阻塞，再冻结一个真正的垂直切片</h3>
-              <p>{slice.g1Passed ? "G1 已完成。AI 将根据当前意图图生成 G2 合同草案，你只需要核对并冻结。" : "当前 G1 门尚未通过。先完成真实技术证据、玩家行为证据与支柱覆盖。"}</p>
-              {!slice.g1Passed && g1 && g1.blockers.length > 0 && (
-                <ul>{g1.blockers.slice(0, 4).map((item) => <li key={item.code}>{item.title}</li>)}</ul>
+          <div className="room-scroll room-scroll-solo">
+            <div className="slice-start-card">
+              <Layers3 size={28} />
+              <div>
+                <h3>先让 G1 无硬阻塞，再冻结一个真正的垂直切片</h3>
+                <p>{slice.g1Passed ? "G1 已完成。AI 将根据当前意图图生成 G2 合同草案，你只需要核对并冻结。" : "当前 G1 门尚未通过。先完成真实技术证据、玩家行为证据与支柱覆盖。"}</p>
+                {!slice.g1Passed && g1 && g1.blockers.length > 0 && (
+                  <ul>{g1.blockers.slice(0, 4).map((item) => <li key={item.code}>{item.title}</li>)}</ul>
+                )}
+              </div>
+              {slice.g1Passed && projectStage === "G1" ? (
+                <button className="slice-primary" onClick={() => void startG2()}><Play size={15} />启动 G2 垂直切片</button>
+              ) : (
+                <button className="slice-secondary" onClick={() => goTo("studio")}><ArrowRight size={14} />回到 Director Studio</button>
               )}
             </div>
-            {slice.g1Passed && projectStage === "G1" ? (
-              <button className="slice-primary" onClick={() => void startG2()}><Play size={15} />启动 G2 垂直切片</button>
-            ) : (
-              <button className="slice-secondary" onClick={() => goTo("studio")}><ArrowRight size={14} />回到 Director Studio</button>
-            )}
           </div>
         )}
 
         {current && (
           <>
+            <RoomTabs label="Slice Room 工作区" tabs={tabs} active={activeTab} onChange={setActiveTab} />
+            <div className="room-scroll" role="tabpanel">
+            {activeTab === "contract" && (
             <section className="slice-section">
               <div className="slice-section-title">
                 <div><Layers3 size={18} /><strong>01 · 切片合同</strong><small>{current.status === "draft" ? "AI 草案可核对修改，冻结后锁定" : `已冻结 · ${current.contractDigest.slice(0, 12)}`}</small></div>
@@ -388,7 +416,9 @@ export function SliceRoom({
                 </div>
               )}
             </section>
+            )}
 
+            {activeTab === "evidence" && (
             <div className="slice-two-columns">
               <section className="slice-section">
                 <div className="slice-section-title"><div><Activity size={18} /><strong>02 · 平台、输入与性能</strong><small>{slice.technicalVerified ? "必需检查已通过" : `仍缺：${slice.technicalMissing.join("、") || "检查"}`}</small></div><span className={`slice-badge ${slice.technicalVerified ? "pass" : "block"}`}>{slice.technicalVerified ? "VERIFIED" : "BLOCKED"}</span></div>
@@ -437,8 +467,9 @@ export function SliceRoom({
                 <p className="slice-explainer">回响证据来自 Experiment Lab 中 `echo` 实验；需至少 1 条当前有效通过回响，并保留至少 2 名玩家行为通过证据。</p>
               </section>
             </div>
+            )}
 
-            <div className="slice-two-columns">
+            {activeTab === "quality" && (
               <section className="slice-section">
                 <div className="slice-section-title"><div><FileCheck2 size={18} /><strong>04 · 最终品质样例</strong><small>人只判断审美、价值和是否接受</small></div><span className={`slice-badge ${slice.qualityApproved ? "pass" : "block"}`}>{slice.qualityApproved ? "APPROVED" : "NOT APPROVED"}</span></div>
                 <p className="slice-explainer">{slice.qualityReason}</p>
@@ -453,7 +484,9 @@ export function SliceRoom({
                   <button className="slice-reject" disabled={current.status === "draft" || !current.quality} onClick={() => void approveQuality(false)}><X size={14} />退回</button>
                 </div>
               </section>
+            )}
 
+            {activeTab === "capacity" && (
               <section className="slice-section">
                 <div className="slice-section-title"><div><FlaskConical size={18} /><strong>05 · 产能与可砍顺序</strong><small>只用已验收实际产出或三档区间</small></div><span className={`slice-badge ${slice.capacity?.valid && !slice.capacity.overCapacity ? "pass" : "block"}`}>{slice.capacity?.valid ? slice.capacity.overCapacity ? "OVER CAPACITY" : "WITHIN CAPACITY" : "NOT READY"}</span></div>
                 <div className="slice-capacity-mode">
@@ -481,16 +514,30 @@ export function SliceRoom({
                 {!finalized && <button className="slice-secondary" onClick={() => void saveCapacity()}><RefreshCw size={14} />保存并重算产能</button>}
                 {slice.capacity && <div className={`slice-forecast ${slice.capacity.overCapacity ? "over" : "ok"}`}>{slice.capacity.summary}{slice.capacity.cutPlan ? ` 可砍：${slice.capacity.cutPlan}` : ""}</div>}
               </section>
-            </div>
+            )}
 
-            <section className="slice-gate-card">
+            {activeTab === "gate" && (
+            <section className="slice-gate-card room-gate-panel">
               <div>
                 <small>G2 GATE</small>
                 <h3>{g2?.status === "passed" ? "所有 G2 验收条件已成立" : "G2 仍被以下条件阻塞"}</h3>
                 {g2?.blockers.length ? <ul>{g2.blockers.map((item) => <li key={item.code}><CircleAlert size={14} /><span><b>{item.title}</b>{item.fix}</span></li>)}</ul> : <p>切片合同、技术、玩家行为、回响、展示钩子、人工品质确认与产能预测已同时通过。</p>}
               </div>
-              <button className="slice-primary" disabled={g2?.status !== "passed" || projectStage !== "G2"} onClick={() => void advanceG3()}><ArrowRight size={15} />{projectStage === "G3" ? "已进入 G3" : "放行 G2 并进入 G3"}</button>
             </section>
+            )}
+            </div>
+
+            <div className="room-command-dock">
+              <div className="room-dock-copy">
+                <small>G2 GATE</small>
+                <strong>{g2?.status === "passed" ? (projectStage === "G3" ? "G2 已通过并进入 G3" : "所有 G2 验收条件已成立") : "G2 仍被阻塞"}</strong>
+                <span>{g2?.status === "passed" ? "切片合同、证据、品质、产能均已闭合。" : `${g2?.blockers.length ?? 0} 项阻塞 · ${g2?.blockers[0]?.title ?? "请查看验收条件"}`}</span>
+              </div>
+              <div className="room-dock-actions">
+                <button type="button" className="room-dock-link" onClick={() => setActiveTab("gate")}>查看验收条件</button>
+                <button className="slice-primary" disabled={g2?.status !== "passed" || projectStage !== "G2"} onClick={() => void advanceG3()}><ArrowRight size={15} />{projectStage === "G3" ? "已进入 G3" : "放行 G2 并进入 G3"}</button>
+              </div>
+            </div>
           </>
         )}
       </section>

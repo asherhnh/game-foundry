@@ -92,9 +92,12 @@ try {
         if (style.display === "none" || style.visibility === "hidden" || !element.textContent?.trim()) continue;
         if (element.children.length === 0) sizes.push(parseFloat(style.fontSize));
       }
+      const dock = document.querySelector<HTMLElement>(".room-command-dock")?.getBoundingClientRect();
       return {
         minimumFont: Math.min(...sizes),
-        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth)
+        horizontalOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        documentOverflowY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight),
+        dockBottom: dock ? Math.round(dock.bottom) : null
       };
     });
 
@@ -103,6 +106,8 @@ try {
   await page.getByRole("button", { name: /启动 Alpha 生产/ }).click();
   await page.getByRole("button", { name: /生成并执行 WorkOrder/ }).waitFor();
   await page.getByRole("button", { name: /生成并执行 WorkOrder/ }).click();
+  await page.getByText("工作单已执行：Worker 隔离产出 → Integrator 合入候选 → Verifier 独立复验。", { exact: true }).waitFor({ timeout: 60_000 });
+  await page.getByRole("tab", { name: /工作单与构建/ }).click();
   await page.locator(".production-build-list article.current").waitFor({ timeout: 60_000 });
   await page.getByText("已合入", { exact: true }).waitFor();
   const afterOrder = runtime.production.stateFor(project.id);
@@ -113,8 +118,11 @@ try {
   if (!existsSync(path.join(build.directory, "game", "project.godot")) || !/^[a-f0-9]{64}$/.test(build.artifactSha256)) {
     throw new Error("Integrated build artifact or hash is missing.");
   }
+  await page.getByRole("tab", { name: /执行/ }).click();
   await page.getByLabel("生产工作目标").fill("并行目标 A：独立可验收切片\n并行目标 B：独立可验收切片");
   await page.getByRole("button", { name: /并发生成 2 个 WorkOrders/ }).click();
+  await page.getByText(/并行批次已执行：2 个 Worker 隔离产出/).waitFor({ timeout: 60_000 });
+  await page.getByRole("tab", { name: /工作单与构建/ }).click();
   await page.waitForFunction(() => document.querySelectorAll(".production-build-list article").length === 3, null, { timeout: 60_000 });
   const afterBatch = runtime.production.stateFor(project.id);
   if (
@@ -125,12 +133,19 @@ try {
     throw new Error("Parallel WorkOrder batch did not serialize into three unique immutable builds.");
   }
 
+  await page.getByRole("tab", { name: /G3 验收/ }).click();
+  await page.getByRole("button", { name: /冻结 Alpha 并进入 G4/ }).waitFor();
   if (process.env.FOUNDRY_SCREENSHOT_DIR) {
     await page.screenshot({ path: path.join(process.env.FOUNDRY_SCREENSHOT_DIR, "production-room.png"), fullPage: true });
   }
   const desktop = await inspectLayout();
   if (desktop.minimumFont < 12) throw new Error(`Production Room text is too small: ${desktop.minimumFont}px`);
   if (desktop.horizontalOverflow > 2) throw new Error(`Production Room overflows by ${desktop.horizontalOverflow}px.`);
+  if (desktop.documentOverflowY > 2) throw new Error(`Production Room scrolls the document: ${JSON.stringify(desktop)}`);
+  const freezeBox = await page.getByRole("button", { name: /冻结 Alpha 并进入 G4/ }).boundingBox();
+  if (!freezeBox || freezeBox.y < 0 || freezeBox.y + freezeBox.height > 1000) {
+    throw new Error(`Production Room gate action is not visible in the first viewport: ${JSON.stringify(freezeBox)}`);
+  }
   await page.getByRole("button", { name: /冻结 Alpha 并进入 G4/ }).click();
   await page.getByText("Alpha 已冻结 · G4", { exact: true }).waitFor();
   const frozen = runtime.production.stateFor(project.id);
@@ -147,6 +162,7 @@ try {
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Beta Room text is too small: ${laptop.minimumFont}px`);
   if (laptop.horizontalOverflow > 2) throw new Error(`Laptop Beta Room overflows by ${laptop.horizontalOverflow}px.`);
+  if (laptop.documentOverflowY > 2) throw new Error(`Laptop Beta Room scrolls the document: ${JSON.stringify(laptop)}`);
   if (errors.length) throw new Error(`Browser errors:\n${errors.join("\n")}`);
 
   process.stdout.write(
