@@ -27,14 +27,96 @@ export type AgentChatResponse = {
 
 type JsonRecord = Record<string, unknown>;
 
-function parseJsonLoose(content: string): JsonRecord {
+function stripJsonFence(content: string): string {
   let cleaned = content.trim();
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned);
   if (fenced) cleaned = fenced[1].trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("Agent provider returned no JSON object.");
-  return JSON.parse(cleaned.slice(start, end + 1)) as JsonRecord;
+  return cleaned;
+}
+
+function firstJsonObject(content: string): string | null {
+  const start = content.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < content.length; index += 1) {
+    const char = content[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return content.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
+function tryParseJsonObject(content: string): JsonRecord | null {
+  const cleaned = stripJsonFence(content);
+  const candidates = [cleaned];
+  const object = firstJsonObject(cleaned);
+  if (object) {
+    candidates.push(object, object.replace(/,\s*([}\]])/g, "$1"));
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as JsonRecord;
+    } catch {
+      // Try the next candidate or let the caller fall back to plain text.
+    }
+  }
+  return null;
+}
+
+function parseJsonLoose(content: string): JsonRecord {
+  const parsed = tryParseJsonObject(content);
+  if (!parsed) throw new Error("Agent provider returned no valid JSON object.");
+  return parsed;
+}
+
+function salvageReplyField(content: string): string | null {
+  const match = /"reply"\s*:\s*"/.exec(content);
+  if (!match) return null;
+  let escaped = false;
+  const start = match.index + match[0].length;
+  for (let index = start; index < content.length; index += 1) {
+    const char = content[index];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') {
+      const raw = content.slice(start, index);
+      try {
+        return JSON.parse(`"${raw}"`) as string;
+      } catch {
+        return raw.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      }
+    }
+  }
+  return content.slice(start).replace(/"\s*[}\]]*$/, "").replace(/\\n/g, "\n").replace(/\\"/g, '"').trim() || null;
+}
+
+export function parseAgentEnvelope(content: string): { parsed: JsonRecord | null; reply: string; fallback: boolean } {
+  const parsed = tryParseJsonObject(content);
+  if (parsed && typeof parsed.reply === "string" && parsed.reply.trim()) {
+    return { parsed, reply: parsed.reply.trim(), fallback: false };
+  }
+  const salvaged = salvageReplyField(content);
+  if (salvaged) return { parsed: null, reply: salvaged, fallback: true };
+  return { parsed: null, reply: stripJsonFence(content), fallback: true };
 }
 
 function asRecord(value: unknown): JsonRecord {
@@ -272,16 +354,16 @@ export class AgentModelClient {
     }
     const prompt = `${agentSystemPrompt(input.role)}\n\nAgentContextPack:\n${JSON.stringify(input.context)}\n\nUser message:\n${input.message}\n\nReturn only the JSON object.`;
     const raw = await this.completeText(config, prompt, provider);
-    const parsed = parseJsonLoose(raw);
-    if (typeof parsed.reply !== "string" || !parsed.reply.trim()) throw new Error("Agent provider returned no reply text.");
-    const suggestions = Array.isArray(parsed.suggestions)
+    const envelope = parseAgentEnvelope(raw);
+    const parsed = envelope.parsed ?? {};
+    const suggestions = !envelope.fallback && Array.isArray(parsed.suggestions)
       ? parsed.suggestions
           .map((item) => asRecord(item))
           .filter((item) => typeof item.label === "string" && typeof item.prompt === "string")
           .slice(0, 4)
           .map((item) => ({ label: String(item.label).slice(0, 30), prompt: String(item.prompt).slice(0, 300) }))
       : [];
-    const { calls, rejected } = normalizeToolCalls(parsed.toolCalls, input.context.capabilities);
+    const { calls, rejected } = envelope.fallback ? { calls: [] as AgentToolCall[], rejected: [] as Array<{ toolId: string; reason: string }> } : normalizeToolCalls(parsed.toolCalls, input.context.capabilities);
     const modelDraft = parsed.mandateDraft && typeof parsed.mandateDraft === "object" && !Array.isArray(parsed.mandateDraft) ? asRecord(parsed.mandateDraft) : {};
     const mergedDraft =
       input.role === "board_agent" && !input.context.board.mandate
@@ -289,7 +371,7 @@ export class AgentModelClient {
         : {};
     const mandateDraft = Object.keys(mergedDraft).length ? mergedDraft : null;
     return {
-      reply: parsed.reply.trim(),
+      reply: envelope.reply.trim(),
       suggestions,
       toolCalls: calls,
       ...(mandateDraft ? { mandateDraft } : {}),
@@ -306,7 +388,8 @@ export class AgentModelClient {
     const schema = `Return strict JSON only for BoardMemo: {"request":string,"requestedTranche":{"hours":number|null,"cashCents":number|null,"aiBudgetCents":number|null,"deadline":string|null},"recommendation":"conditional_continue"|"narrow_scope"|"validate_first"|"pivot"|"pause"|"stop","recommendationLabel":string,"confidence":"low"|"medium"|"high","keyFindings":[{"basis":"fact"|"inference"|"assumption","statement":string,"refs":string[]}],"strongestCounterargument":string,"weakestAssumption":string,"options":[{"id":string,"label":string,"summary":string,"decision":same-as-recommendation-enum,"recommended":boolean,"tranche":same-as-requestedTranche,"costSummary":string,"risk":string,"evidenceGained":string}],"killCriteria":string[],"scaleCriteria":string[],"nextEvidence":string,"nextReviewTrigger":string,"thesisDraft":{...same fields as InvestmentThesisContent},"boardReservation":string}. Provide 2-3 options including recommended, cheaper validation or concrete alternative, and stop/pause. No fake numbers; unknown=null.`;
     const prompt = `You are Game Foundry Board Agent. Compose a one-screen BoardMemo for this review.\n${schema}\n\nReview metadata:\n${JSON.stringify(review)}\n\nAgentContextPack:\n${JSON.stringify(context)}\n\nReturn only JSON.`;
     const raw = await this.completeText(config, prompt, provider);
-    const parsed = parseJsonLoose(raw);
+    const parsed = tryParseJsonObject(raw);
+    if (!parsed) return null;
     if (typeof parsed.recommendation !== "string" || !Array.isArray(parsed.options) || !parsed.options.length) {
       throw new Error("Board provider returned an invalid BoardMemo.");
     }

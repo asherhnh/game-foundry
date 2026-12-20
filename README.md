@@ -59,6 +59,7 @@ outputs\启动 Game Foundry.exe
 - **只有一个 Agent 界面**：统一 `AgentWorkspace` 嵌入 Director Studio 左栏和 Board Room 主区；其他房间使用带待确认数量的右下折叠 pill 和右侧遮罩抽屉，不挤压页面。线程按项目隔离，可新建、切换、重命名、归档／恢复、删除；历史 Director 会话继续兼容。
 - **交互契约**：Agent 不把必填信息做成表单。一次最多问一个关键问题，可用快捷选项；用户用自然语言修正，AI 自动合并。未确认内容只留在线程草案里；确认后的关键事实写入项目权威状态并长期复用，除非用户要求修改，否则不再重复询问。
 - **异步、可追踪、幂等**：发送消息只创建持久 Run 并立即返回 `202 + runId`；阶段来自真实 `agent_turn_runs`（读取上下文→生成→校验→执行），不画假进度。相同 `clientMessageId` 并发提交只产生一次模型调用与一条用户消息。
+- **格式失败不拖垮对话**：Codex 返回合法结构化 JSON 时执行工具；返回普通文本或损坏的 JSON 包装时，保存可恢复的回复正文并按纯文本回复，不再把整轮判失败。BoardMemo 若无法解析为合法结构，降级为本地确定性备忘录并记录 `model_fallback` 审计，而不是卡死或报错停摆。
 - **三层上下文**：服务端生成 `AgentContextPack`（核心层→房间层→按需读取），超预算显式写入 `omittedSections`，锚点只能属于当前项目。上下文查看器会显示将发送给哪个 Provider／模型、估算 tokens、digest；API Key、admin token、其他项目内容不会进入上下文。
 - **环境沿用与隐私**：OpenAI 兼容、DeepSeek、Codex CLI、Claude Code、本地确定性五类入口共用当前配置，默认思考等级 `max`。本地 CLI 在空临时目录、只读、无工具／无 MCP、最小环境下运行；财务明细可标为仅本地预算校验不发送给模型，但 Board 仍可在本地用限额与 runway 做确定性检查。
 - **工具分级由服务端决定**：只读、可逆草稿、需人工确认三层；确认接口只接收 `actionId`，使用服务端保存的参数并校验状态、过期、项目、基线修订与摘要，重复确认返回同一结果。发布、冻结点、花费、删除、Board 表决、G0 确认与最终 GO/NO-GO 从不注册为 Agent 工具。
@@ -270,7 +271,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 101 项自动测试
+pnpm test                 # 当前 103 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -306,7 +307,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面与常设 Board 闭环，并由 101 项自动测试与 15 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面与常设 Board 闭环，并由 103 项自动测试与 15 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -555,7 +556,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 101 passing tests. Fifteen isolated browser smokes cover the full Board loop (Mandate → research → automatic memo → override decision → G0 draft and human approval → automatic post-G1 review → context inspector → global drawer), project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, unified Agent Director and the four-projection impact map, thread persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 103 passing tests. Fifteen isolated browser smokes cover the full Board loop (Mandate → research → automatic memo → override decision → G0 draft and human approval → automatic post-G1 review → context inspector → global drawer), project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, unified Agent Director and the four-projection impact map, thread persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 

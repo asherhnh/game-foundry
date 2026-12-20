@@ -984,8 +984,22 @@ export class BoardService {
       const evidenceInfo = this.buildEvidenceDigest(review.projectId);
       let memo: BoardMemo | null = null;
       if (this.memoGenerator && this.contextBuilder) {
-        const context = await this.contextBuilder(review.projectId, review.triggerType);
-        memo = await this.memoGenerator(review, context);
+        try {
+          const context = await this.contextBuilder(review.projectId, review.triggerType);
+          memo = await this.memoGenerator(review, context);
+        } catch (modelError) {
+          const message = modelError instanceof Error ? modelError.message : String(modelError);
+          this.graph.appendAudit(
+            review.projectId,
+            this.graph.getProject(review.projectId).revision,
+            "Board Agent",
+            "board.review.model_fallback",
+            reviewId,
+            { error: message.slice(0, 500) },
+            nowIso()
+          );
+          memo = null;
+        }
       }
       if (!memo) memo = this.deterministicMemo(review.projectId, review, evidenceInfo.evidenceDigest, evidenceInfo.research, evidenceInfo.experiments);
       const completed = nowIso();

@@ -6,6 +6,7 @@ import path from "node:path";
 import { createFoundry, FoundryRuntime } from "../src/core/foundry.js";
 import type { ResearchConnector } from "../src/core/research.js";
 import { isCompleteJsonResult, runChild } from "../src/agent/director.js";
+import { parseAgentEnvelope } from "../src/agent/agent-model-client.js";
 
 const fakeConnector: ResearchConnector = {
   async searchComparables() {
@@ -429,6 +430,46 @@ test("A failed Board review does not poison retry deduplication after a Mandate 
     assert.notEqual(retry.review!.id, first.review!.id);
     await runtime.board.whenIdle();
     assert.equal(runtime.board.getState(projectId).reviews.filter((item) => item.status === "ready").length, 2);
+  } finally {
+    await close(root, runtime);
+  }
+});
+
+test("Agent envelope parser falls back to plain text and salvages malformed JSON replies", () => {
+  const plain = "下一步先补项目宪章，再验证最危险的未知。";
+  const plainResult = parseAgentEnvelope(plain);
+  assert.equal(plainResult.fallback, true);
+  assert.equal(plainResult.reply, plain);
+
+  const malformed = '{"reply":"继续下一步：先补宪章","suggestions":[{"label":"下一步" "prompt":"继续"}],"toolCalls":[]}';
+  const salvaged = parseAgentEnvelope(malformed);
+  assert.equal(salvaged.fallback, true);
+  assert.equal(salvaged.reply, "继续下一步：先补宪章");
+
+  const valid = parseAgentEnvelope('{"reply":"正常结构化回复","suggestions":[],"toolCalls":[]}');
+  assert.equal(valid.fallback, false);
+  assert.equal(valid.parsed?.reply, "正常结构化回复");
+});
+
+test("BoardMemo model formatting failure falls back to a deterministic review instead of failing the review", async () => {
+  const { root, runtime, projectId } = setup();
+  try {
+    saveBaseMandate(runtime, projectId);
+    await runtime.research.run(projectId, { idea: "单机动作原型", query: "action roguelike" });
+    await runtime.board.whenIdle();
+    runtime.board.addLedgerEntry(projectId, { kind: "actual_cash", amountCents: 100, note: "模型降级测试" });
+    (runtime.board as any).memoGenerator = async () => {
+      throw new Error("模型输出不是合法 JSON");
+    };
+    const manual = await runtime.board.requestManualReview(projectId);
+    assert.equal(manual.noChange, false);
+    await runtime.board.whenIdle();
+    const review = runtime.board.getState(projectId).reviews.find((item) => item.id === manual.review!.id);
+    assert.equal(review?.status, "ready");
+    assert.equal(review?.memo?.source, "demo");
+    assert.ok(review?.memo?.options.length);
+    assert.ok(review?.memo?.killCriteria.length);
+    assert.match(JSON.stringify(runtime.graph.getAudit(projectId, 30)), /board\.review\.model_fallback/);
   } finally {
     await close(root, runtime);
   }
