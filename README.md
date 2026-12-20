@@ -57,6 +57,7 @@ outputs\启动 Game Foundry.exe
 ### 全局 Agent 与常设董事会 Board Room
 
 - **只有一个 Agent 界面**：统一 `AgentWorkspace` 嵌入 Director Studio 左栏和 Board Room 主区；其他房间使用带待确认数量的右下折叠 pill 和右侧遮罩抽屉，不挤压页面。线程按项目隔离，可新建、切换、重命名、归档／恢复、删除；历史 Director 会话继续兼容。
+- **交互契约**：Agent 不把必填信息做成表单。一次最多问一个关键问题，可用快捷选项；用户用自然语言修正，AI 自动合并。未确认内容只留在线程草案里；确认后的关键事实写入项目权威状态并长期复用，除非用户要求修改，否则不再重复询问。
 - **异步、可追踪、幂等**：发送消息只创建持久 Run 并立即返回 `202 + runId`；阶段来自真实 `agent_turn_runs`（读取上下文→生成→校验→执行），不画假进度。相同 `clientMessageId` 并发提交只产生一次模型调用与一条用户消息。
 - **三层上下文**：服务端生成 `AgentContextPack`（核心层→房间层→按需读取），超预算显式写入 `omittedSections`，锚点只能属于当前项目。上下文查看器会显示将发送给哪个 Provider／模型、估算 tokens、digest；API Key、admin token、其他项目内容不会进入上下文。
 - **环境沿用与隐私**：OpenAI 兼容、DeepSeek、Codex CLI、Claude Code、本地确定性五类入口共用当前配置，默认思考等级 `max`。本地 CLI 在空临时目录、只读、无工具／无 MCP、最小环境下运行；财务明细可标为仅本地预算校验不发送给模型，但 Board 仍可在本地用限额与 runway 做确定性检查。
@@ -387,6 +388,7 @@ pnpm run dev:server
 ### Global Agent and standing Board Room
 
 - **One Agent interface**: the shared `AgentWorkspace` is embedded in Director Studio's left column and the Board Room main area. Other rooms expose a collapsible bottom-right pill with pending-decision count and a masked right-side drawer that never squeezes the page. Threads are project-isolated and can be created, switched, renamed, archived/restored and deleted; legacy Director conversations stay readable.
+- **Interaction contract**: the Agent never turns required information into a form. It asks at most one critical question at a time, can offer suggested-answer chips, and merges natural-language corrections. Unconfirmed content stays as a thread draft; confirmed project-critical facts are persisted as authoritative state and reused without asking again unless the user requests a change.
 - **Asynchronous, observable and idempotent**: a turn persists a Run and returns `202 + runId`; phases come from real `agent_turn_runs` records (read context → generate → validate → execute), never fake animation. Ten concurrent submissions with the same `clientMessageId` create one user message and one model call.
 - **Layered context**: the server builds an `AgentContextPack` (core → room → on-demand reads), records every `omittedSections` cut, and rejects anchors outside the current project. The context inspector shows provider/model, estimated tokens and digest; API keys, admin tokens and other projects never enter the pack.
 - **Reuse and privacy**: all five providers (OpenAI-compatible, DeepSeek, Codex CLI, Claude Code, local deterministic) reuse existing configuration and default to `max` reasoning. Local CLIs run read-only in an empty temporary cwd with no tools/MCP and a minimal environment. Mandate and ledger amounts may be marked local-only for deterministic budget checks and withheld from the model.
