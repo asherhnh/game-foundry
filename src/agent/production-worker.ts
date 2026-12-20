@@ -5,6 +5,11 @@ import path from "node:path";
 import { z } from "zod";
 import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
 import { AISettingsService } from "./ai-settings.js";
+import {
+  allowedProviderEnv,
+  codexReasoningEffort,
+  prepareCodexRuntime
+} from "./codex-config.js";
 
 export const WorkerFileSchema = z.object({
   path: z.string().min(1).max(240),
@@ -62,7 +67,7 @@ function parseWorkerOutput(content: string): ProductionWorkerOutput {
   return ProductionWorkerOutputSchema.parse(JSON.parse(cleaned.slice(start, end + 1))) as ProductionWorkerOutput;
 }
 
-function workerProcessEnv(): NodeJS.ProcessEnv {
+function workerProcessEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const allowed = [
     "PATH",
     "PATHEXT",
@@ -76,7 +81,10 @@ function workerProcessEnv(): NodeJS.ProcessEnv {
     "TEMP",
     "TMP"
   ];
-  return Object.fromEntries(allowed.flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])));
+  return {
+    ...Object.fromEntries(allowed.flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]]))),
+    ...extra
+  };
 }
 
 function demoDeliverable(input: ProductionWorkerInput): ProductionWorkerOutput {
@@ -151,11 +159,13 @@ function localCliWorker(
     if (config.codex.model && !/^[A-Za-z0-9._:/@+\-\[\]]+$/.test(config.codex.model)) throw new Error("模型名称包含不支持的字符。");
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "foundry-worker-"));
     const outputFile = path.join(tempDir, "last-message.txt");
+    const runtime = prepareCodexRuntime(config.codex.model);
     const args = [
       "exec",
       "--skip-git-repo-check",
+      "--ephemeral",
       "-c",
-      `model_reasoning_effort="${process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max"}"`,
+      `model_reasoning_effort="${codexReasoningEffort()}"`,
       "--sandbox",
       "read-only",
       "--color",
@@ -172,7 +182,10 @@ function localCliWorker(
         encoding: "utf8",
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        env: workerProcessEnv(),
+        env: workerProcessEnv({
+          ...allowedProviderEnv(runtime.envKeyNames),
+          CODEX_HOME: runtime.home
+        }),
         timeout,
         maxBuffer: 10 * 1024 * 1024
       });
@@ -182,6 +195,7 @@ function localCliWorker(
       return parseWorkerOutput(content);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
+      rmSync(runtime.home, { recursive: true, force: true });
     }
   }
   const resolved = resolveExecutableCommand(config.claudeCode.command);

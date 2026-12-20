@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { FoundryDatabase, parseJson } from "../core/database.js";
 import { commandInvocation, readVersion, resolveExecutableCommand } from "../adapters/tools.js";
+import { inspectCodexConfig } from "./codex-config.js";
 
 export type AIProviderKind = "demo" | "openai" | "deepseek" | "codex" | "claude_code";
 
@@ -47,6 +49,11 @@ export type AISettingsPublic = {
     authenticated: boolean | null;
     detectedPath: string | null;
     version: string | null;
+    configPath: string | null;
+    reusedUserConfig: boolean;
+    effectiveModel: string | null;
+    effectiveProvider: string | null;
+    authSource: "provider-env" | "auth-json" | "none" | "cli" | "unknown";
   };
   claudeCode: {
     command: string;
@@ -110,6 +117,19 @@ export class AISettingsService {
   publicSettings(): AISettingsPublic {
     const settings = this.get();
     const codex = this.detect("codex", settings.codex.command);
+    const codexConfig = inspectCodexConfig();
+    const providerEnvReady = codexConfig.envKeyNames.some((name) => Boolean(process.env[name]));
+    const authJsonPresent = existsSync(`${codexConfig.homeDir}/auth.json`);
+    const codexAuthenticated = providerEnvReady || authJsonPresent ? true : codex.authenticated;
+    const authSource: AISettingsPublic["codex"]["authSource"] = providerEnvReady
+      ? "provider-env"
+      : authJsonPresent
+        ? "auth-json"
+        : codexAuthenticated === true
+          ? "cli"
+          : codexAuthenticated === false
+            ? "none"
+            : "unknown";
     const claude = this.detect("claude_code", settings.claudeCode.command);
     const key = settings.openai.apiKey;
     const deepseekKey = settings.deepseek.apiKey;
@@ -131,9 +151,14 @@ export class AISettingsService {
         command: settings.codex.command,
         model: settings.codex.model,
         available: codex.available,
-        authenticated: codex.authenticated,
+        authenticated: codexAuthenticated,
         detectedPath: codex.path,
-        version: codex.version
+        version: codex.version,
+        configPath: codexConfig.exists ? codexConfig.configPath : null,
+        reusedUserConfig: codexConfig.exists,
+        effectiveModel: settings.codex.model || codexConfig.model,
+        effectiveProvider: codexConfig.provider,
+        authSource
       },
       claudeCode: {
         command: settings.claudeCode.command,

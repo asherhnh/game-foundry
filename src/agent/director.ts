@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DesignPatchSchema } from "../core/schema.js";
@@ -13,6 +13,7 @@ import {
 import { createDefaultGameMechanismCatalog } from "../core/mechanism-plugins.js";
 import { AISettingsService } from "./ai-settings.js";
 import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
+import { codexReasoningEffort, prepareCodexRuntime } from "./codex-config.js";
 
 export type DirectorProposal = {
   mode: "demo" | "model";
@@ -153,25 +154,6 @@ function runChild(
     });
     child.stdin?.end(options.input);
   });
-}
-
-function isolatedCodexHome(model: string): { home: string; model: string; env: NodeJS.ProcessEnv } {
-  const home = mkdtempSync(path.join(os.tmpdir(), "foundry-codex-home-"));
-  const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
-  if (process.env.DEEPSEEK_API_KEY) {
-    const selected = model || "deepseek-flash";
-    const baseUrl = (process.env.FOUNDRY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com/").replace(/\/?$/, "/");
-    writeFileSync(
-      path.join(home, "config.toml"),
-      `model = ${JSON.stringify(selected)}\nmodel_provider = "foundry_deepseek"\nmodel_reasoning_effort = "max"\n\n[model_providers.foundry_deepseek]\nname = "DeepSeek"\nbase_url = ${JSON.stringify(baseUrl)}\nwire_api = "responses"\nenv_key = "DEEPSEEK_API_KEY"\n`,
-      "utf8"
-    );
-    return { home, model: selected, env };
-  }
-  if (model) writeFileSync(path.join(home, "config.toml"), `model = ${JSON.stringify(model)}\n`, "utf8");
-  const auth = path.join(os.homedir(), ".codex", "auth.json");
-  if (existsSync(auth)) copyFileSync(auth, path.join(home, "auth.json"));
-  return { home, model, env };
 }
 
 export interface DirectorGateway {
@@ -416,11 +398,13 @@ export class LocalCliDirectorGateway implements DirectorGateway {
     if (this.kind === "codex") {
       const tempDir = mkdtempSync(path.join(os.tmpdir(), "foundry-codex-output-"));
       const outputFile = path.join(tempDir, "last-message.txt");
-      const runtime = isolatedCodexHome(this.model);
+      const runtime = prepareCodexRuntime(this.model);
       const args = [
         "exec",
         "--skip-git-repo-check",
         "--ephemeral",
+        "-c",
+        `model_reasoning_effort="${codexReasoningEffort()}"`,
         "--sandbox",
         "read-only",
         "--color",

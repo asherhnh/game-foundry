@@ -449,7 +449,19 @@ type AISettingsPublic = {
   provider: "demo" | "openai" | "deepseek" | "codex" | "claude_code";
   openai: { baseUrl: string; model: string; hasApiKey: boolean; apiKeyHint: string };
   deepseek: { baseUrl: string; model: string; hasApiKey: boolean; apiKeyHint: string };
-  codex: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
+  codex: {
+    command: string;
+    model: string;
+    available: boolean;
+    authenticated: boolean | null;
+    detectedPath: string | null;
+    version: string | null;
+    configPath: string | null;
+    reusedUserConfig: boolean;
+    effectiveModel: string | null;
+    effectiveProvider: string | null;
+    authSource: "provider-env" | "auth-json" | "none" | "cli" | "unknown";
+  };
   claudeCode: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
 };
 type ResearchFinding = {
@@ -3489,12 +3501,12 @@ export function App() {
                     ["demo", "本地确定性", "无需网络或密钥；使用内置规则与模板"],
                     ["openai", "OpenAI 兼容 API", "配置 Base URL、模型与 API Key"],
                     ["deepseek", "DeepSeek 直连", "使用 DEEPSEEK_API_KEY 或保存本机密钥"],
-                    ["codex", "本地 Codex CLI", "复用本机 Codex 登录与额度"],
+                    ["codex", "本地 Codex CLI", "复用本机 Provider、模型、配置与认证"],
                     ["claude_code", "本地 Claude Code", "复用本机 Claude Code 登录"]
                   ] as const).map(([id, label, detail]) => (
                     <button key={id} type="button" className={`ai-provider-option ${aiProvider === id ? "active" : ""}`} onClick={() => setAiProvider(id)}>
                       <strong>{label}</strong><small>{detail}</small>
-                      {id === "codex" && <em className={state.aiSettings.codex.available && state.aiSettings.codex.authenticated !== false ? "available" : "missing"}>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "已安装 · 未登录" : `已检测 · ${state.aiSettings.codex.version?.match(/\d+\.\d+\.\d+/)?.[0] ?? "可用"}`) : "未检测到 CLI"}</em>}
+                      {id === "codex" && <em className={state.aiSettings.codex.available && state.aiSettings.codex.authenticated !== false ? "available" : "missing"}>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "已安装 · 未配置认证" : `复用 · ${state.aiSettings.codex.effectiveProvider ?? "default"} / ${state.aiSettings.codex.effectiveModel ?? "默认模型"}`) : "未检测到 CLI"}</em>}
                       {id === "claude_code" && <em className={state.aiSettings.claudeCode.available && state.aiSettings.claudeCode.authenticated !== false ? "available" : "missing"}>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "已安装 · 未登录" : `已检测 · ${state.aiSettings.claudeCode.version?.match(/\d+\.\d+\.\d+/)?.[0] ?? "可用"}`) : "未检测到 CLI"}</em>}
                     </button>
                   ))}
@@ -3515,14 +3527,20 @@ export function App() {
                     <label><span>模型</span><input value={deepseekModel} onChange={(event) => setDeepseekModel(event.target.value)} placeholder="deepseek-flash" /></label>
                     <label className="settings-wide"><span>API Key</span><input type="password" value={deepseekApiKey} disabled={clearDeepseekKey} onChange={(event) => setDeepseekApiKey(event.target.value)} placeholder={state.aiSettings.deepseek.hasApiKey ? `已保存 ${state.aiSettings.deepseek.apiKeyHint}；留空保持不变` : "输入 DeepSeek API Key"} /></label>
                     {state.aiSettings.deepseek.hasApiKey && <label className="settings-checkbox"><input type="checkbox" checked={clearDeepseekKey} onChange={(event) => setClearDeepseekKey(event.target.checked)} />清除已保存的 API Key</label>}
-                    <p className="settings-wide settings-note">直连 /chat/completions，不经过 Codex CLI 的插件与 MCP 冷启动；不继承全局 max 推理强度。</p>
+                    <p className="settings-wide settings-note">直连 /chat/completions；推理强度默认 max，可由 FOUNDRY_REASONING_EFFORT 显式覆盖。</p>
                   </div>
                 )}
                 {aiProvider === "codex" && (
                   <div className="settings-form-grid">
                     <label><span>Codex 命令</span><input value={codexCommand} onChange={(event) => setCodexCommand(event.target.value)} placeholder="codex" /></label>
-                    <label><span>模型覆盖（可选）</span><input value={codexModel} onChange={(event) => setCodexModel(event.target.value)} placeholder="留空使用本机默认" /></label>
-                    <div className="settings-wide cli-probe"><strong>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "Codex CLI 已安装，但尚未登录" : "本机 Codex 已就绪") : "未检测到 Codex CLI"}</strong><code>{state.aiSettings.codex.detectedPath ?? "请填写可执行命令或完整路径"}</code><small>{!state.aiSettings.codex.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.codex.authenticated === false ? "请先在终端运行 codex login，再保存配置。" : "以只读沙箱运行，只返回 DesignPatch JSON；不会修改文件。"}</small></div>
+                    <label><span>模型覆盖（可选）</span><input value={codexModel} onChange={(event) => setCodexModel(event.target.value)} placeholder={`留空沿用：${state.aiSettings.codex.effectiveModel ?? "本机默认模型"}`} /></label>
+                    <div className="settings-wide cli-probe">
+                      <strong>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "Codex CLI 已安装，但未发现可用认证" : "本机 Codex 配置已接入") : "未检测到 Codex CLI"}</strong>
+                      <code>{state.aiSettings.codex.detectedPath ?? "请填写可执行命令或完整路径"}</code>
+                      <span><b>Provider</b> {state.aiSettings.codex.effectiveProvider ?? "default"} · <b>模型</b> {state.aiSettings.codex.effectiveModel ?? "由 Codex 默认决定"} · <b>认证</b> {state.aiSettings.codex.authSource}</span>
+                      <span><b>配置文件</b> {state.aiSettings.codex.configPath ?? "未发现 config.toml；将使用 CLI 默认配置"}</span>
+                      <small>{!state.aiSettings.codex.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.codex.authenticated === false ? "请在终端完成本机 Codex 配置或登录，再保存配置。" : "只读复用当前 CODEX_HOME 的模型、Provider、Profile 与认证；单次 exec 会剥离插件、MCP、桌面市场和通知进程，避免冷启动卡住。"}</small>
+                    </div>
                   </div>
                 )}
                 {aiProvider === "claude_code" && (

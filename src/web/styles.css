@@ -1303,6 +1303,8 @@ nav { display: grid; gap: 5px; }
 .cli-probe { display: grid; gap: 5px; border: 1px solid #2f3d32; border-radius: 8px; background: #161c17; padding: 11px; }
 .cli-probe strong { color: #c8d5c7; font-size: 13px; }
 .cli-probe code { color: #8fa991; font: 13px var(--mono); word-break: break-all; }
+.cli-probe span { color: #8c9a8f; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.cli-probe span b { color: #b7c8b9; font-weight: 650; }
 .cli-probe small { color: #7f8b80; font-size: 13px; }
 .settings-actions { display: flex; align-items: center; gap: 10px; margin-top: 15px; }
 .settings-actions small { color: #7f8b80; font-size: 13px; }

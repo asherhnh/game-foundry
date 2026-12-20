@@ -68,6 +68,13 @@ try {
   if (settings.provider !== "codex" || settings.codex.model !== "codex-test-model") {
     throw new Error("Codex CLI settings did not persist.");
   }
+  if (settings.codex.effectiveModel !== "codex-test-model") {
+    throw new Error("Codex model override was not reflected as the effective model.");
+  }
+  if (existsSync(path.join(os.homedir(), ".codex", "config.toml")) && !settings.codex.reusedUserConfig) {
+    throw new Error("Existing user Codex config was not detected for reuse.");
+  }
+  await page.getByText(/配置文件/).waitFor();
 
   await page.getByRole("button", { name: /OpenAI 兼容 API/ }).click();
   await page.getByLabel("API Base URL").fill("https://example.test/v1");
@@ -113,6 +120,9 @@ try {
         settingsMinimumFontPx: settingsLayout.minimumFont,
         laptopSettingsOverflowPx: laptopLayout.horizontalOverflow,
         aiProviders: ["demo", "openai", "deepseek", "codex", "claude_code"],
+        codexConfigReused: settings.codex.reusedUserConfig,
+        codexEffectiveProvider: settings.codex.effectiveProvider,
+        codexAuthSource: settings.codex.authSource,
         openaiKeyMasked: true,
         projectWorkspaceConfigured: true
       },
