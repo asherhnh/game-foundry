@@ -10,6 +10,7 @@ import {
   codexReasoningEffort,
   prepareCodexRuntime
 } from "./codex-config.js";
+import { allowedClaudeProviderEnv, claudeExecArgs } from "./claude-config.js";
 
 export const WorkerFileSchema = z.object({
   path: z.string().min(1).max(240),
@@ -200,16 +201,14 @@ function localCliWorker(
   }
   const resolved = resolveExecutableCommand(config.claudeCode.command);
   if (!resolved) throw new Error(`未找到 Claude Code CLI：${config.claudeCode.command}`);
-  const args = ["-p", "--restricted", "--tools", "", "--output-format", "text"];
-  args.push("--effort", process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max");
-  if (config.claudeCode.model) args.push("--model", config.claudeCode.model);
+  const args = claudeExecArgs(config.claudeCode.model);
   const invocation = commandInvocation(resolved, args);
   const result = spawnSync(invocation.executable, invocation.args, {
     input: prompt,
     encoding: "utf8",
     windowsHide: true,
     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-    env: workerProcessEnv(),
+    env: workerProcessEnv(allowedClaudeProviderEnv()),
     timeout,
     maxBuffer: 10 * 1024 * 1024
   });

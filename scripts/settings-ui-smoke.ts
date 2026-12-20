@@ -76,6 +76,13 @@ try {
   }
   await page.getByText(/配置文件/).waitFor();
 
+  await page.getByRole("button", { name: /本地 Claude Code/ }).click();
+  await page.locator(".cli-probe").waitFor();
+  const claudeSettings = runtime.aiSettings.publicSettings().claudeCode;
+  if (claudeSettings.effort !== "max" || !claudeSettings.effectiveProvider) {
+    throw new Error("Claude Code local configuration summary was not exposed as read-only parameters.");
+  }
+
   await page.getByRole("button", { name: /OpenAI 兼容 API/ }).click();
   await page.getByLabel("API Base URL").fill("https://example.test/v1");
   await page.getByLabel("模型").fill("vision-test-model");
@@ -123,6 +130,9 @@ try {
         codexConfigReused: settings.codex.reusedUserConfig,
         codexEffectiveProvider: settings.codex.effectiveProvider,
         codexAuthSource: settings.codex.authSource,
+        claudeConfigReused: claudeSettings.reusedUserConfig,
+        claudeEffectiveProvider: claudeSettings.effectiveProvider,
+        claudeEffort: claudeSettings.effort,
         openaiKeyMasked: true,
         projectWorkspaceConfigured: true
       },

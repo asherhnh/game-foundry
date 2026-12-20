@@ -329,6 +329,7 @@ async function handleApi(
       const body = await readJson<{ workspacePath?: string }>(request);
       if (!body.workspacePath) throw new Error("workspacePath is required.");
       const project = runtime.graph.updateProjectWorkspace(target, body.workspacePath);
+      runtime.conversations.syncWorkspaceMemory(target);
       sendJson(response, 200, projectListPayload(project));
       return;
     }
@@ -368,6 +369,86 @@ async function handleApi(
     if (picked.error) throw picked.error;
     const selected = `${picked.stdout ?? ""}`.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? "";
     sendJson(response, 200, { cancelled: !selected, workspacePath: selected || null });
+    return;
+  }
+  if (url.pathname === "/api/conversations" && request.method === "GET") {
+    sendJson(response, 200, {
+      projectId,
+      workspacePath: runtime.conversations.workspaceFor(projectId),
+      conversations: runtime.conversations.list(projectId, url.searchParams.get("includeArchived") === "1")
+    });
+    return;
+  }
+  if (url.pathname === "/api/conversations" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; id?: string; title?: string }>(request);
+    const targetProject = body.projectId ?? projectId;
+    sendJson(response, 200, {
+      conversation: runtime.conversations.create(targetProject, { id: body.id, title: body.title })
+    });
+    return;
+  }
+  const conversationRoute = /^\/api\/conversations\/([^/]+)$/.exec(url.pathname);
+  if (conversationRoute) {
+    const conversationId = decodeURIComponent(conversationRoute[1]);
+    if (request.method === "GET") {
+      sendJson(response, 200, {
+        conversation: runtime.conversations.get(projectId, conversationId),
+        workspaceMemory: runtime.conversations.readWorkspaceMemory(projectId)
+      });
+      return;
+    }
+    if (request.method === "PATCH") {
+      const body = await readJson<{ projectId?: string; title?: string; status?: "active" | "archived" }>(request);
+      const targetProject = body.projectId ?? projectId;
+      let conversation;
+      if (body.status === "archived") {
+        conversation = runtime.conversations.archive(targetProject, conversationId);
+      } else if (body.status === "active") {
+        conversation = runtime.conversations.restore(targetProject, conversationId);
+      } else if (body.title !== undefined) {
+        conversation = runtime.conversations.rename(targetProject, conversationId, body.title);
+      } else {
+        throw new Error("title 或 status 至少需要一项。");
+      }
+      sendJson(response, 200, { conversation });
+      return;
+    }
+    if (request.method === "DELETE") {
+      sendJson(response, 200, runtime.conversations.delete(projectId, conversationId));
+      return;
+    }
+  }
+  const conversationMessageRoute = /^\/api\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
+  if (conversationMessageRoute && request.method === "POST") {
+    const conversationId = decodeURIComponent(conversationMessageRoute[1]);
+    const body = await readJson<{
+      projectId?: string;
+      id?: string;
+      role?: "user" | "assistant" | "system";
+      content?: string;
+      metadata?: Record<string, unknown>;
+      provider?: string;
+    }>(request);
+    if (!body.role || !body.content?.trim()) throw new Error("role 与 content 必填。");
+    if (!["user", "assistant", "system"].includes(body.role)) throw new Error("不支持的消息角色。");
+    sendJson(
+      response,
+      200,
+      runtime.conversations.appendMessage(body.projectId ?? projectId, conversationId, {
+        id: body.id,
+        role: body.role,
+        content: body.content,
+        metadata: body.metadata,
+        provider: body.provider
+      })
+    );
+    return;
+  }
+  const projectMemoryRoute = /^\/api\/projects\/([^/]+)\/memory$/.exec(url.pathname);
+  if (projectMemoryRoute && request.method === "GET") {
+    sendJson(response, 200, {
+      memory: runtime.conversations.readWorkspaceMemory(decodeURIComponent(projectMemoryRoute[1]))
+    });
     return;
   }
   if (url.pathname === "/api/settings/ai" && request.method === "GET") {
@@ -951,29 +1032,75 @@ async function handleApi(
   }
 
   if (url.pathname === "/api/design/propose" && request.method === "POST") {
-    const body = await readJson<{ message?: string; projectId?: string; scenarioId?: string }>(request);
+    const body = await readJson<{
+      message?: string;
+      projectId?: string;
+      scenarioId?: string;
+      conversationId?: string;
+      clientMessageId?: string;
+    }>(request);
     const targetProject = body.projectId ?? runtime.demoProjectId;
     const message = (body.message ?? "").trim();
     if (!message) throw new Error("Message is required.");
     const state = body.scenarioId
       ? runtime.iterations.getScenario(body.scenarioId).state
       : runtime.graph.getState(targetProject);
-    const proposal = await runtime.director.propose(
-      message,
-      state,
-      runtime.iterationMemory.snapshot(targetProject, state)
-    );
-    if (body.scenarioId) {
-      sendJson(response, 200, { proposal, previewFindings: [] });
-      return;
+    const conversationId = body.conversationId?.trim() || null;
+    const conversationContext = conversationId
+      ? runtime.conversations.contextForDirector(targetProject, conversationId)
+      : undefined;
+    const userMessage = conversationId
+      ? runtime.conversations.appendMessage(targetProject, conversationId, {
+          id: body.clientMessageId,
+          role: "user",
+          content: message,
+          metadata: { source: "director", scenarioId: body.scenarioId ?? null }
+        })
+      : null;
+    try {
+      const proposal = await runtime.director.propose(
+        message,
+        state,
+        runtime.iterationMemory.snapshot(targetProject, state),
+        conversationContext
+      );
+      const preview = body.scenarioId
+        ? null
+        : runtime.iterations.previewPatchImpact(targetProject, proposal.patch);
+      const assistantMessage = conversationId
+        ? runtime.conversations.appendMessage(targetProject, conversationId, {
+            role: "assistant",
+            content: proposal.reply,
+            provider: runtime.aiSettings.get().provider,
+            metadata: {
+              kind: "director_proposal",
+              proposal,
+              previewFindings: preview?.findings ?? [],
+              impact: preview?.impact ?? null,
+              previewRevision: preview?.state.project.revision ?? state.project.revision + 1,
+              inReplyTo: userMessage?.message.id ?? null
+            }
+          })
+        : null;
+      sendJson(response, 200, {
+        proposal,
+        previewFindings: preview?.findings ?? [],
+        impact: preview?.impact ?? null,
+        previewRevision: preview?.state.project.revision ?? state.project.revision + 1,
+        conversation: assistantMessage?.conversation ?? null,
+        userMessageId: userMessage?.message.id ?? null,
+        assistantMessageId: assistantMessage?.message.id ?? null
+      });
+    } catch (error) {
+      if (conversationId) {
+        runtime.conversations.appendMessage(targetProject, conversationId, {
+          role: "system",
+          content: `Director 调用失败：${error instanceof Error ? error.message : String(error)}`,
+          metadata: { kind: "director_error", retryable: true, inReplyTo: userMessage?.message.id ?? null }
+        });
+      }
+      throw error;
     }
-    const preview = runtime.iterations.previewPatchImpact(targetProject, proposal.patch);
-    sendJson(response, 200, {
-      proposal,
-      previewFindings: preview.findings,
-      impact: preview.impact,
-      previewRevision: preview.state.project.revision
-    });
     return;
   }
 

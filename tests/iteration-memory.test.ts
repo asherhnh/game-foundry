@@ -180,10 +180,27 @@ test("the OpenAI-compatible Director includes authoritative iteration memory in 
       );
     };
     const gateway = new OpenAICompatibleDirectorGateway(runtime.mechanisms);
-    const proposal = await gateway.propose("试试一个已经失败过的方向", state, memory);
+    const proposal = await gateway.propose("试试一个已经失败过的方向", state, memory, {
+      id: "conv_scope_fixture",
+      projectId: state.project.id,
+      workspacePath: state.project.workspacePath!,
+      title: "本轮会话",
+      summary: "",
+      memory: {},
+      messages: [
+        {
+          role: "user",
+          content: "只在本工作空间出现的历史需求",
+          createdAt: "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    });
     assert.match(capturedBody, /Iteration memory/);
     assert.match(capturedBody, /停手降温基线/);
     assert.match(capturedBody, /Iteration memory is authoritative evidence/);
+    assert.match(capturedBody, /只在本工作空间出现的历史需求/);
+    assert.match(capturedBody, /Conversation memory is strictly scoped/);
+    assert.match(capturedBody, new RegExp(state.project.id));
     assert.equal(proposal.memoryUsed?.rejectedCandidates, 1);
   } finally {
     globalThis.fetch = originalFetch;

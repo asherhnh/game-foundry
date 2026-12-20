@@ -14,6 +14,8 @@ import { createDefaultGameMechanismCatalog } from "../core/mechanism-plugins.js"
 import { AISettingsService } from "./ai-settings.js";
 import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
 import { codexReasoningEffort, prepareCodexRuntime } from "./codex-config.js";
+import { claudeExecArgs } from "./claude-config.js";
+import type { DirectorConversationContext } from "../core/conversation.js";
 
 export type DirectorProposal = {
   mode: "demo" | "model";
@@ -157,7 +159,12 @@ function runChild(
 }
 
 export interface DirectorGateway {
-  propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal>;
+  propose(
+    message: string,
+    state: GraphState,
+    memory?: DirectorMemory,
+    conversation?: DirectorConversationContext
+  ): Promise<DirectorProposal>;
 }
 
 type DesignPatch = ReturnType<typeof DesignPatchSchema.parse>;
@@ -227,7 +234,7 @@ function shortId(text: string): string {
 
 function directorSystemPrompt(mechanisms: MechanismRegistry): string {
   const contracts = JSON.stringify(mechanisms.describeContracts());
-  return `You are Game Foundry Director. Return strict JSON only: {"reply":string,"strongestCounterargument":string,"strongerAlternative":string|null,"patch":DesignPatch}. DesignPatch schema: {id,baseRevision,title,rationale,confidence(0..1),assumptions:string[],operations:[{kind:"add_node",node:{id,type,title,subtitle,data}}|{kind:"update_node",id,title?,subtitle?,data?}|{kind:"add_edge",edge:{id,from,to,type}}]}. patch and operations are REQUIRED; operations MUST contain at least one valid operation. If the user only greets, asks a question, or gives context with no explicit design change, still propose one low-confidence, clearly labeled mechanism/assumption candidate relevant to the current project so the response is actionable—never return an empty operations array or omit patch. Node types: charter,promise,pillar,loop,mechanic,system,constraint,assumption,experiment,evidence,decision,artifact. Edge types: supports,depends_on,produces,consumes,validates,blocks,replaces,derived_from. Use baseRevision from current project. Do not create cycles. Registered mechanism contracts: ${contracts}. When updating an existing mechanic, keep its simulation.kind unchanged and provide parameters that satisfy that contract. When adding or updating a system with numeric behavior, also provide data.systemModel so algorithms and data structures enter the same revision: {schemaVersion:1,name,description,definitions:{enums,attributes,classes},parameters,flow:{nodes,edges},analysis:{dimensions:[{id,label,expression,unit,description}],views:[{id,label,x,y,lag,note}]},simulation:{ticks,seed,note}}. Flow node kinds are source,pool,drain,gate,converter,register,delay,sink; formula strings must use registered identifiers/functions and flow edges must stay acyclic. Analysis dimensions are safe derived formulas over attributes, parameters, node outputs, registers, pools, sinks and t. When the user message contains human playtest feedback, propose a materially different testable mechanism; never reapply parameters that just failed. Iteration memory is authoritative evidence from prior rounds: do not re-propose a candidate rejected or rolled back in the same context; if you revisit a tested direction, explain what new evidence or changed constraint makes it different.`;
+  return `You are Game Foundry Director. Return strict JSON only: {"reply":string,"strongestCounterargument":string,"strongerAlternative":string|null,"patch":DesignPatch}. DesignPatch schema: {id,baseRevision,title,rationale,confidence(0..1),assumptions:string[],operations:[{kind:"add_node",node:{id,type,title,subtitle,data}}|{kind:"update_node",id,title?,subtitle?,data?}|{kind:"add_edge",edge:{id,from,to,type}}]}. patch and operations are REQUIRED; operations MUST contain at least one valid operation. If the user only greets, asks a question, or gives context with no explicit design change, still propose one low-confidence, clearly labeled mechanism/assumption candidate relevant to the current project so the response is actionable—never return an empty operations array or omit patch. Node types: charter,promise,pillar,loop,mechanic,system,constraint,assumption,experiment,evidence,decision,artifact. Edge types: supports,depends_on,produces,consumes,validates,blocks,replaces,derived_from. Use baseRevision from current project. Do not create cycles. Conversation memory is strictly scoped to the supplied projectId and workspacePath; never import decisions, messages or facts from another project or workspace. Registered mechanism contracts: ${contracts}. When updating an existing mechanic, keep its simulation.kind unchanged and provide parameters that satisfy that contract. When adding or updating a system with numeric behavior, also provide data.systemModel so algorithms and data structures enter the same revision: {schemaVersion:1,name,description,definitions:{enums,attributes,classes},parameters,flow:{nodes,edges},analysis:{dimensions:[{id,label,expression,unit,description}],views:[{id,label,x,y,lag,note}]},simulation:{ticks,seed,note}}. Flow node kinds are source,pool,drain,gate,converter,register,delay,sink; formula strings must use registered identifiers/functions and flow edges must stay acyclic. Analysis dimensions are safe derived formulas over attributes, parameters, node outputs, registers, pools, sinks and t. When the user message contains human playtest feedback, propose a materially different testable mechanism; never reapply parameters that just failed. Iteration memory is authoritative evidence from prior rounds: do not re-propose a candidate rejected or rolled back in the same context; if you revisit a tested direction, explain what new evidence or changed constraint makes it different.`;
 }
 
 function parseModelProposal(
@@ -266,8 +273,24 @@ function parseModelProposal(
   return withMemory(proposal, state, memory, mechanisms);
 }
 
-function modelUserPrompt(message: string, state: GraphState, memory?: DirectorMemory): string {
-  return `Current graph:${JSON.stringify(state)}\n\nIteration memory:${JSON.stringify(memory ?? null)}\n\nUser message:${message}`;
+function modelUserPrompt(
+  message: string,
+  state: GraphState,
+  memory?: DirectorMemory,
+  conversation?: DirectorConversationContext
+): string {
+  const conversationContext = conversation
+    ? {
+        conversationId: conversation.id,
+        projectId: conversation.projectId,
+        workspacePath: conversation.workspacePath,
+        title: conversation.title,
+        summary: conversation.summary,
+        memory: conversation.memory,
+        previousMessages: conversation.messages
+      }
+    : null;
+  return `Current graph:${JSON.stringify(state)}\n\nIteration memory:${JSON.stringify(memory ?? null)}\n\nConversation context (current project workspace only):${JSON.stringify(conversationContext)}\n\nUser message:${message}`;
 }
 
 export class DemoDirectorGateway implements DirectorGateway {
@@ -275,7 +298,7 @@ export class DemoDirectorGateway implements DirectorGateway {
     private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms()
   ) {}
 
-  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+  async propose(message: string, state: GraphState, memory?: DirectorMemory, _conversation?: DirectorConversationContext): Promise<DirectorProposal> {
     const trimmed = message.trim();
     for (const { adapter, mechanic } of this.mechanisms.active(state)) {
       const proposal = adapter.propose({ message: trimmed, state, mechanic });
@@ -340,7 +363,7 @@ export class OpenAICompatibleDirectorGateway implements DirectorGateway {
     }
   ) {}
 
-  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+  async propose(message: string, state: GraphState, memory?: DirectorMemory, conversation?: DirectorConversationContext): Promise<DirectorProposal> {
     const apiKey = this.config?.apiKey || process.env.OPENAI_API_KEY;
     const baseUrl = this.config?.baseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
     const model = this.config?.model || process.env.OPENAI_MODEL || "gpt-4.1-mini";
@@ -359,7 +382,7 @@ export class OpenAICompatibleDirectorGateway implements DirectorGateway {
           { role: "system", content: directorSystemPrompt(this.mechanisms) },
           {
             role: "user",
-            content: modelUserPrompt(message, state, memory)
+            content: modelUserPrompt(message, state, memory, conversation)
           }
         ]
       })
@@ -380,10 +403,10 @@ export class LocalCliDirectorGateway implements DirectorGateway {
     private readonly mechanisms: MechanismRegistry = createDefaultGameMechanismCatalog().mechanisms()
   ) {}
 
-  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+  async propose(message: string, state: GraphState, memory?: DirectorMemory, conversation?: DirectorConversationContext): Promise<DirectorProposal> {
     const prompt =
       `${directorSystemPrompt(this.mechanisms)}\n\n` +
-      modelUserPrompt(message, state, memory) +
+      modelUserPrompt(message, state, memory, conversation) +
       "\n\nReturn only the JSON object; do not edit files or use tools.";
     const workdir =
       state.project.workspacePath && existsSync(state.project.workspacePath)
@@ -433,8 +456,7 @@ export class LocalCliDirectorGateway implements DirectorGateway {
       }
     }
 
-    const args = ["-p", "--restricted", "--tools", "", "--output-format", "text", "--effort", process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max"];
-    if (this.model) args.push("--model", this.model);
+    const args = claudeExecArgs(this.model);
     const invocation = commandInvocation(resolvedCommand, args);
     const result = await runChild(invocation, { cwd: workdir, input: prompt, timeout });
     if (result.spawnError) throw new Error(`Claude Code CLI 无法运行：${result.spawnError}`);
@@ -454,16 +476,16 @@ export class ConfigurableDirectorGateway implements DirectorGateway {
     private readonly settings: AISettingsService
   ) {}
 
-  async propose(message: string, state: GraphState, memory?: DirectorMemory): Promise<DirectorProposal> {
+  async propose(message: string, state: GraphState, memory?: DirectorMemory, conversation?: DirectorConversationContext): Promise<DirectorProposal> {
     const config = this.settings.get();
     if (config.provider === "demo") {
-      return new DemoDirectorGateway(this.mechanisms).propose(message, state, memory);
+      return new DemoDirectorGateway(this.mechanisms).propose(message, state, memory, conversation);
     }
     if (config.provider === "openai") {
-      return new OpenAICompatibleDirectorGateway(this.mechanisms, config.openai).propose(message, state, memory);
+      return new OpenAICompatibleDirectorGateway(this.mechanisms, config.openai).propose(message, state, memory, conversation);
     }
     if (config.provider === "deepseek") {
-      return new OpenAICompatibleDirectorGateway(this.mechanisms, config.deepseek).propose(message, state, memory);
+      return new OpenAICompatibleDirectorGateway(this.mechanisms, config.deepseek).propose(message, state, memory, conversation);
     }
     if (config.provider === "codex") {
       return new LocalCliDirectorGateway(
@@ -471,14 +493,14 @@ export class ConfigurableDirectorGateway implements DirectorGateway {
         config.codex.command,
         config.codex.model,
         this.mechanisms
-      ).propose(message, state, memory);
+      ).propose(message, state, memory, conversation);
     }
     return new LocalCliDirectorGateway(
       "claude_code",
       config.claudeCode.command,
       config.claudeCode.model,
       this.mechanisms
-    ).propose(message, state, memory);
+    ).propose(message, state, memory, conversation);
   }
 }
 

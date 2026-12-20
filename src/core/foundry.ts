@@ -35,6 +35,7 @@ import { LocalReleaseToolkit, ReleaseService, ReleaseToolkit } from "./release.j
 import { OnlineService } from "./online.js";
 import { AssetIntakeService } from "./asset-intake.js";
 import { ExternalAssetProvider } from "./asset-generation.js";
+import { ConversationService } from "./conversation.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -69,6 +70,7 @@ export type FoundryRuntime = {
   itch: ItchAdapter;
   director: DirectorGateway;
   aiSettings: AISettingsService;
+  conversations: ConversationService;
   demoProjectId: string;
   holdoutProjectId: string;
   pulseProjectId: string;
@@ -89,6 +91,7 @@ export function createFoundry(
   mkdirSync(dataDir, { recursive: true });
   const database = new FoundryDatabase(options.dbPath ?? path.join(dataDir, "foundry.db"));
   const graph = new GraphService(database, rootDir);
+  const conversations = new ConversationService(database, graph);
   const research = new ResearchService(database, graph, options.researchConnector, options.researchClock);
   let slices!: SliceService;
   let production!: ProductionService;
@@ -205,6 +208,7 @@ export function createFoundry(
     itch,
     director,
     aiSettings,
+    conversations,
     demoProjectId: DEMO_PROJECT_ID,
     holdoutProjectId: HOLDOUT_PROJECT_ID,
     pulseProjectId: PULSE_PROJECT_ID

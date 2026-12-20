@@ -150,6 +150,38 @@ export class FoundryDatabase {
         FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        workspace_path TEXT,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        summary TEXT NOT NULL DEFAULT '',
+        memory_json TEXT NOT NULL DEFAULT '{}',
+        provider TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id, status, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        conversation_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_messages_conversation
+        ON conversation_messages(conversation_id, seq);
+      CREATE INDEX IF NOT EXISTS idx_conversation_messages_project
+        ON conversation_messages(project_id, seq);
+
       CREATE TABLE IF NOT EXISTS evidence (
         project_id TEXT NOT NULL,
         id TEXT NOT NULL,

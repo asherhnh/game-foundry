@@ -462,7 +462,22 @@ type AISettingsPublic = {
     effectiveProvider: string | null;
     authSource: "provider-env" | "auth-json" | "none" | "cli" | "unknown";
   };
-  claudeCode: { command: string; model: string; available: boolean; authenticated: boolean | null; detectedPath: string | null; version: string | null };
+  claudeCode: {
+    command: string;
+    model: string;
+    available: boolean;
+    authenticated: boolean | null;
+    detectedPath: string | null;
+    version: string | null;
+    configPath: string | null;
+    globalConfigPath: string | null;
+    reusedUserConfig: boolean;
+    effectiveModel: string | null;
+    effectiveProvider: string;
+    baseUrl: string | null;
+    effort: string;
+    authSource: "api-key-env" | "auth-token-env" | "api-key-helper" | "local-cli" | "none";
+  };
 };
 type ResearchFinding = {
   id: string;
@@ -600,7 +615,31 @@ type Proposal = {
   }>;
   patch: Patch;
 };
-type ChatMessage = { id: string; role: "user" | "assistant"; text: string };
+type ChatMessage = { id: string; role: "user" | "assistant" | "system"; text: string };
+type ConversationMessage = {
+  id: string;
+  seq: number;
+  conversationId: string;
+  projectId: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+type ConversationSummary = {
+  id: string;
+  projectId: string;
+  workspacePath: string;
+  title: string;
+  status: "active" | "archived";
+  summary: string;
+  provider: string;
+  messageCount: number;
+  lastMessage: string;
+  createdAt: string;
+  updatedAt: string;
+};
+type ConversationRecord = ConversationSummary & { messages: ConversationMessage[] };
 
 const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }> = [
   { id: "research", label: "Research Room", note: "行业与品类调研", icon: Search },
@@ -713,7 +752,15 @@ export function App() {
       text: "我在看 Ember Ring 的当前修订。你可以直接说想改的体验；我会给出结构化补丁、反证和会失效的证据，而不是再写一份文档。"
     }
   ]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [conversationLoading, setConversationLoading] = useState(false);
+  const [renamingConversation, setRenamingConversation] = useState(false);
+  const [conversationTitleDraft, setConversationTitleDraft] = useState("");
+  const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
+  const [workspaceMemoryPath, setWorkspaceMemoryPath] = useState<string | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [proposalMessageId, setProposalMessageId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [impactReport, setImpactReport] = useState<ImpactReport | null>(null);
   const [impactExpanded, setImpactExpanded] = useState(false);
@@ -741,6 +788,7 @@ export function App() {
   const requestedReviewsRef = useRef<Set<string>>(new Set());
   const messagesRef = useRef<HTMLDivElement>(null);
   const projectModalRef = useRef<HTMLElement>(null);
+  const conversationLoadSeqRef = useRef(0);
 
   useEffect(() => {
     if (proposal) setInspectorOpen(true);
@@ -748,6 +796,11 @@ export function App() {
   useEffect(() => {
     if (view !== "studio") setImpactExpanded(false);
   }, [view]);
+  useEffect(() => {
+    if (!state?.project.id) return;
+    resetConversationState();
+    void loadConversationsForProject(state.project.id);
+  }, [state?.project.id, state?.project.workspacePath]);
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetch(path, {
@@ -770,6 +823,282 @@ export function App() {
     );
     setState(next);
     setActiveProjectId(next.project.id);
+  }
+
+  function resetConversationState() {
+    conversationLoadSeqRef.current += 1;
+    setConversations([]);
+    setActiveConversationId(null);
+    setMessages([]);
+    setProposal(null);
+    setProposalMessageId(null);
+    setPreviewFindings([]);
+    setImpactReport(null);
+    setRenamingConversation(false);
+    setDeleteConversationId(null);
+    setWorkspaceMemoryPath(null);
+    setConversationLoading(false);
+  }
+
+  function conversationSummary(record: ConversationRecord | ConversationSummary): ConversationSummary {
+    const { messages: _messages, ...summary } = record as ConversationRecord;
+    return summary;
+  }
+
+  function hydrateConversation(record: ConversationRecord) {
+    let pendingProposal: ConversationMessage | null = null;
+    for (const item of record.messages) {
+      if (item.role === "assistant" && item.metadata.kind === "director_proposal") {
+        pendingProposal = item;
+      }
+      const resolvedId = item.metadata.resolvedProposalMessageId;
+      if (pendingProposal && resolvedId === pendingProposal.id) pendingProposal = null;
+    }
+    setMessages(
+      record.messages.map((item) => ({
+        id: item.id,
+        role: item.role,
+        text: item.content
+      }))
+    );
+    setConversationTitleDraft(record.title);
+    if (pendingProposal && pendingProposal.metadata.proposal) {
+      const metadata = pendingProposal.metadata;
+      setProposal(metadata.proposal as Proposal);
+      setProposalMessageId(pendingProposal.id);
+      setPreviewFindings(Array.isArray(metadata.previewFindings) ? (metadata.previewFindings as Finding[]) : []);
+      setImpactReport((metadata.impact as ImpactReport | null) ?? null);
+      const previousUser = [...record.messages]
+        .reverse()
+        .find((item) => item.seq < pendingProposal!.seq && item.role === "user");
+      setProposalPrompt(previousUser?.content ?? "");
+      setProposalMessageId(pendingProposal.id);
+    } else {
+      setProposal(null);
+      setProposalMessageId(null);
+      setPreviewFindings([]);
+      setImpactReport(null);
+    }
+  }
+
+  async function openConversation(conversationId: string, sequence?: number) {
+    const projectId = state?.project.id;
+    if (!projectId) return;
+    const loadSequence = sequence ?? ++conversationLoadSeqRef.current;
+    setConversationLoading(true);
+    setError(null);
+    try {
+      const result = await api<{ conversation: ConversationRecord; workspaceMemory: Record<string, unknown> }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}?projectId=${encodeURIComponent(projectId)}`
+      );
+      if (loadSequence !== conversationLoadSeqRef.current) return;
+      setActiveConversationId(conversationId);
+      window.localStorage.setItem(`gameFoundry.activeConversation.${projectId}`, conversationId);
+      setWorkspaceMemoryPath(
+        typeof result.workspaceMemory.workspacePath === "string"
+          ? result.workspaceMemory.workspacePath
+          : result.conversation.workspacePath
+      );
+      hydrateConversation(result.conversation);
+    } catch (conversationError) {
+      if (loadSequence === conversationLoadSeqRef.current) {
+        setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+      }
+    } finally {
+      if (loadSequence === conversationLoadSeqRef.current) setConversationLoading(false);
+    }
+  }
+
+  async function loadConversationsForProject(projectId: string, preferredId?: string | null) {
+    const loadSequence = ++conversationLoadSeqRef.current;
+    setConversationLoading(true);
+    setError(null);
+    try {
+      let listing = await api<{ projectId: string; workspacePath: string; conversations: ConversationSummary[] }>(
+        `/api/conversations?projectId=${encodeURIComponent(projectId)}&includeArchived=1`
+      );
+      if (loadSequence !== conversationLoadSeqRef.current) return;
+      let list = listing.conversations;
+      let targetId =
+        preferredId ||
+        window.localStorage.getItem(`gameFoundry.activeConversation.${projectId}`) ||
+        list.find((item) => item.status === "active")?.id ||
+        list[0]?.id ||
+        null;
+      if (!targetId) {
+        const created = await api<{ conversation: ConversationRecord }>("/api/conversations", {
+          method: "POST",
+          body: JSON.stringify({
+            projectId,
+            id: `conv_default_${projectId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 54)}`,
+            title: "新会话"
+          })
+        });
+        targetId = created.conversation.id;
+        list = [conversationSummary(created.conversation)];
+      }
+      if (loadSequence !== conversationLoadSeqRef.current) return;
+      setConversations(list);
+      setWorkspaceMemoryPath(listing.workspacePath);
+      await openConversation(targetId, loadSequence);
+    } catch (conversationError) {
+      if (loadSequence === conversationLoadSeqRef.current) {
+        setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+        setConversationLoading(false);
+      }
+    }
+  }
+
+  async function createConversation() {
+    const projectId = state?.project.id;
+    if (!projectId || conversationLoading) return;
+    setConversationLoading(true);
+    try {
+      const result = await api<{ conversation: ConversationRecord }>("/api/conversations", {
+        method: "POST",
+        body: JSON.stringify({ projectId, title: "新会话" })
+      });
+      setConversations((current) => [conversationSummary(result.conversation), ...current]);
+      setActiveConversationId(result.conversation.id);
+      window.localStorage.setItem(`gameFoundry.activeConversation.${projectId}`, result.conversation.id);
+      setMessages([]);
+      setProposal(null);
+      setProposalMessageId(null);
+      setPreviewFindings([]);
+      setImpactReport(null);
+      setConversationTitleDraft(result.conversation.title);
+      setRenamingConversation(true);
+    } catch (conversationError) {
+      setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+    } finally {
+      setConversationLoading(false);
+    }
+  }
+
+  async function renameActiveConversation() {
+    const projectId = state?.project.id;
+    const conversationId = activeConversationId;
+    const title = conversationTitleDraft.trim();
+    if (!projectId || !conversationId || !title) return;
+    try {
+      const result = await api<{ conversation: ConversationRecord }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}`,
+        { method: "PATCH", body: JSON.stringify({ projectId, title }) }
+      );
+      const summary = conversationSummary(result.conversation);
+      setConversations((current) =>
+        current.map((item) => (item.id === conversationId ? summary : item))
+      );
+      setRenamingConversation(false);
+    } catch (conversationError) {
+      setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+    }
+  }
+
+  async function setConversationStatus(conversationId: string, status: "active" | "archived") {
+    const projectId = state?.project.id;
+    if (!projectId) return;
+    try {
+      const result = await api<{ conversation: ConversationRecord }>(
+        `/api/conversations/${encodeURIComponent(conversationId)}`,
+        { method: "PATCH", body: JSON.stringify({ projectId, status }) }
+      );
+      const summary = conversationSummary(result.conversation);
+      setConversations((current) => {
+        const next = current.map((item) => (item.id === conversationId ? summary : item));
+        return next.sort((a, b) => {
+          if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+          return b.updatedAt.localeCompare(a.updatedAt);
+        });
+      });
+      if (status === "archived" && conversationId === activeConversationId) {
+        const fallback = conversations.find((item) => item.id !== conversationId && item.status === "active");
+        if (fallback) await openConversation(fallback.id);
+        else await createConversation();
+      } else if (status === "active" && conversationId === activeConversationId) {
+        await openConversation(conversationId);
+      }
+    } catch (conversationError) {
+      setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+    }
+  }
+
+  async function deleteConversation(conversationId: string) {
+    const projectId = state?.project.id;
+    if (!projectId) return;
+    try {
+      await api(`/api/conversations/${encodeURIComponent(conversationId)}?projectId=${encodeURIComponent(projectId)}`, {
+        method: "DELETE"
+      });
+      const remaining = conversations.filter((item) => item.id !== conversationId);
+      setConversations(remaining);
+      setDeleteConversationId(null);
+      if (conversationId === activeConversationId) {
+        const fallback = remaining.find((item) => item.status === "active");
+        if (fallback) await openConversation(fallback.id);
+        else await createConversation();
+      }
+    } catch (conversationError) {
+      setError(conversationError instanceof Error ? conversationError.message : String(conversationError));
+    }
+  }
+
+  async function appendConversationMessage(
+    role: "user" | "assistant" | "system",
+    content: string,
+    metadata: Record<string, unknown> = {},
+    id?: string
+  ): Promise<ConversationMessage | null> {
+    const projectId = state?.project.id;
+    const conversationId = activeConversationId;
+    if (!projectId || !conversationId) return null;
+    const result = await api<{
+      conversation: ConversationRecord;
+      message: ConversationMessage;
+      reused: boolean;
+    }>(`/api/conversations/${encodeURIComponent(conversationId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        projectId,
+        id,
+        role,
+        content,
+        metadata,
+        provider: state.aiSettings.provider
+      })
+    });
+    const summary = conversationSummary(result.conversation);
+    setConversations((current) => {
+      const exists = current.some((item) => item.id === summary.id);
+      const next = exists
+        ? current.map((item) => (item.id === summary.id ? summary : item))
+        : [summary, ...current];
+      return next.sort((a, b) => {
+        if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+    });
+    setMessages((current) =>
+      current.some((item) => item.id === result.message.id)
+        ? current
+        : [...current, { id: result.message.id, role: result.message.role, text: result.message.content }]
+    );
+    return result.message;
+  }
+
+  async function persistConversationStatus(
+    content: string,
+    metadata: Record<string, unknown> = {}
+  ) {
+    try {
+      await appendConversationMessage("assistant", content, metadata);
+    } catch (conversationError) {
+      setError(
+        `主操作已完成，但会话记录写入失败：${
+          conversationError instanceof Error ? conversationError.message : String(conversationError)
+        }`
+      );
+    }
   }
 
   async function switchProject(projectId: string) {
@@ -1366,23 +1695,61 @@ export function App() {
 
   async function submitMessage() {
     const text = message.trim();
-    if (!text || busy) return;
+    if (!text || busy || conversationLoading) return;
+    if (!activeConversationId) {
+      setError("会话尚未加载完成，请稍后再发送。");
+      return;
+    }
     setBusy(true);
     setError(null);
     setMessage("");
-    setMessages((current) => [...current, { id: `u-${Date.now()}`, role: "user", text }]);
+    const clientMessageId =
+      typeof window.crypto.randomUUID === "function"
+        ? `u-${window.crypto.randomUUID()}`
+        : `u-${Date.now()}`;
+    setMessages((current) => [...current, { id: clientMessageId, role: "user", text }]);
     try {
-      const result = await api<{ proposal: Proposal; previewFindings: Finding[]; impact?: ImpactReport }>("/api/design/propose", {
+      const result = await api<{
+        proposal: Proposal;
+        previewFindings: Finding[];
+        impact?: ImpactReport;
+        conversation?: ConversationRecord;
+        assistantMessageId?: string;
+      }>("/api/design/propose", {
         method: "POST",
-        body: JSON.stringify({ projectId: state?.project.id, message: text })
+        body: JSON.stringify({
+          projectId: state?.project.id,
+          conversationId: activeConversationId,
+          clientMessageId,
+          message: text
+        })
       });
       setProposal(result.proposal);
+      setProposalMessageId(result.assistantMessageId ?? null);
       setProposalPrompt(text);
       setPreviewFindings(result.previewFindings);
       setImpactReport(result.impact ?? null);
-      setMessages((current) => [...current, { id: `a-${Date.now()}`, role: "assistant", text: result.proposal.reply }]);
+      if (result.conversation) {
+        const summary = conversationSummary(result.conversation);
+        setConversations((current) =>
+          current.map((item) => (item.id === summary.id ? summary : item))
+        );
+      }
+      setMessages((current) => [
+        ...current,
+        {
+          id: result.assistantMessageId ?? `a-${Date.now()}`,
+          role: "assistant",
+          text: result.proposal.reply
+        }
+      ]);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError));
+      try {
+        await openConversation(activeConversationId);
+      } catch {
+        // The original error remains the actionable failure.
+      }
     } finally {
       setBusy(false);
     }
@@ -1397,15 +1764,17 @@ export function App() {
         body: JSON.stringify({ projectId: state?.project.id, patch: proposal.patch })
       });
       await refresh();
-      setMessages((current) => [
-        ...current,
+      await persistConversationStatus(
+        `已提交到修订 ${proposal.patch.baseRevision + 1}。相关旧证据现在按依赖摘要重新判定；下一步应由真实 Godot 与玩家证据补上缺口。`,
         {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          text: `已提交到修订 ${proposal.patch.baseRevision + 1}。相关旧证据现在按依赖摘要重新判定；下一步应由真实 Godot 与玩家证据补上缺口。`
+          kind: "proposal_resolved",
+          action: "commit",
+          resolvedProposalMessageId: proposalMessageId,
+          revision: proposal.patch.baseRevision + 1
         }
-      ]);
+      );
       setProposal(null);
+      setProposalMessageId(null);
       setPreviewFindings([]);
       setImpactReport(null);
     } catch (applyError) {
@@ -1413,6 +1782,22 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function abandonProposal() {
+    if (!proposal) return;
+    await persistConversationStatus(
+      `已放弃候选「${proposal.patch.title}」。没有修改主线、场景或门禁。`,
+      {
+        kind: "proposal_resolved",
+        action: "abandon",
+        resolvedProposalMessageId: proposalMessageId
+      }
+    );
+    setProposal(null);
+    setProposalMessageId(null);
+    setPreviewFindings([]);
+    setImpactReport(null);
   }
 
   async function saveSketchOnly() {
@@ -1424,11 +1809,16 @@ export function App() {
         body: JSON.stringify({ projectId: state.project.id, prompt: proposalPrompt, proposal })
       });
       await refresh();
-      setMessages((current) => [
-        ...current,
-        { id: `a-${Date.now()}`, role: "assistant", text: "已放进草图区。草图不是承诺，不会进入主线修订，也不会触发门禁；等你决定什么时候把它变成推演。" }
-      ]);
+      await persistConversationStatus(
+        "已放进草图区。草图不是承诺，不会进入主线修订，也不会触发门禁；等你决定什么时候把它变成推演。",
+        {
+          kind: "proposal_resolved",
+          action: "sketch",
+          resolvedProposalMessageId: proposalMessageId
+        }
+      );
       setProposal(null);
+      setProposalMessageId(null);
       setPreviewFindings([]);
       setImpactReport(null);
     } catch (saveError) {
@@ -1447,8 +1837,18 @@ export function App() {
         body: JSON.stringify({ projectId: state.project.id, name: proposal.patch.title, proposal })
       });
       await refresh();
+      await persistConversationStatus(
+        `已把「${proposal.patch.title}」放入 Iteration Lab。主线和门禁保持不变，只有人提升场景后才会成为新修订。`,
+        {
+          kind: "proposal_resolved",
+          action: "scenario",
+          resolvedProposalMessageId: proposalMessageId,
+          scenarioId: result.scenario.id
+        }
+      );
       setSelectedScenarioId(result.scenario.id);
       setProposal(null);
+      setProposalMessageId(null);
       setPreviewFindings([]);
       setImpactReport(null);
       setView("iterations");
@@ -1985,6 +2385,8 @@ export function App() {
   const selectedMicroPolicy =
     selectedScenario?.labStrategy?.defaultPolicy ?? "default";
   const proposalStale = Boolean(proposal && state && proposal.patch.baseRevision !== state.project.revision);
+  const activeConversationArchived =
+    conversations.find((item) => item.id === activeConversationId)?.status === "archived";
   const validPlayerEvidenceCount =
     state?.evidence.filter(
       (item) => item.kind === "player_behavior" && item.status === "passed" && item.fresh
@@ -2418,12 +2820,107 @@ export function App() {
             <button type="button" className="studio-inspector-backdrop" aria-label="关闭验收与方案面板" onClick={() => setInspectorOpen(false)} />
             <section className="chat-panel panel">
               <div className="panel-heading"><div><MessageSquareText size={17} /><span>Director</span></div><small>evidence first</small></div>
+              <div className="conversation-bar">
+                <div className="conversation-select-row">
+                  {renamingConversation ? (
+                    <div className="conversation-rename">
+                      <input
+                        aria-label="会话标题"
+                        autoFocus
+                        maxLength={120}
+                        value={conversationTitleDraft}
+                        onChange={(event) => setConversationTitleDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void renameActiveConversation();
+                          }
+                          if (event.key === "Escape") setRenamingConversation(false);
+                        }}
+                      />
+                      <button type="button" aria-label="保存会话标题" onClick={() => void renameActiveConversation()}><Check size={13} /></button>
+                      <button type="button" aria-label="取消重命名" onClick={() => setRenamingConversation(false)}><X size={13} /></button>
+                    </div>
+                  ) : (
+                    <select
+                      aria-label="切换会话"
+                      value={activeConversationId ?? ""}
+                      disabled={conversationLoading || conversations.length === 0}
+                      onChange={(event) => {
+                        if (event.target.value) void openConversation(event.target.value);
+                      }}
+                    >
+                      {!activeConversationId && <option value="">{conversationLoading ? "加载会话…" : "暂无会话"}</option>}
+                      {conversations.map((conversation) => (
+                        <option key={conversation.id} value={conversation.id}>
+                          {conversation.status === "archived" ? "［已归档］ " : ""}{conversation.title} · {conversation.messageCount}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button type="button" className="conversation-icon-button" aria-label="新建会话" title="新建会话" disabled={conversationLoading || busy} onClick={() => void createConversation()}><Plus size={14} /></button>
+                  {!renamingConversation && (
+                    <button
+                      type="button"
+                      className="conversation-icon-button"
+                      aria-label="重命名会话"
+                      title="重命名会话"
+                      disabled={!activeConversationId || conversationLoading}
+                      onClick={() => {
+                        const active = conversations.find((item) => item.id === activeConversationId);
+                        setConversationTitleDraft(active?.title ?? "");
+                        setRenamingConversation(true);
+                      }}
+                    ><Pencil size={13} /></button>
+                  )}
+                  <button
+                    type="button"
+                    className="conversation-icon-button"
+                    aria-label={conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? "恢复会话" : "归档会话"}
+                    title={conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? "恢复会话" : "归档会话"}
+                    disabled={!activeConversationId || conversationLoading}
+                    onClick={() => {
+                      const active = conversations.find((item) => item.id === activeConversationId);
+                      if (active && activeConversationId) {
+                        void setConversationStatus(activeConversationId, active.status === "archived" ? "active" : "archived");
+                      }
+                    }}
+                  >{conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? <RotateCcw size={13} /> : <Archive size={13} />}</button>
+                  {deleteConversationId === activeConversationId && activeConversationId ? (
+                    <>
+                      <button type="button" className="conversation-delete-confirm" aria-label="确认永久删除会话" onClick={() => void deleteConversation(activeConversationId)}>确认删除</button>
+                      <button type="button" className="conversation-icon-button" aria-label="取消删除会话" onClick={() => setDeleteConversationId(null)}><X size={13} /></button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="conversation-icon-button danger"
+                      aria-label="删除会话"
+                      title="永久删除会话"
+                      disabled={!activeConversationId || conversationLoading}
+                      onClick={() => setDeleteConversationId(activeConversationId)}
+                    ><Trash2 size={13} /></button>
+                  )}
+                </div>
+                <div className="conversation-scope" title={workspaceMemoryPath ?? state?.project.workspacePath ?? ""}>
+                  <FolderKanban size={12} />
+                  <span>工作空间记忆隔离</span>
+                  <code>{(workspaceMemoryPath ?? state?.project.workspacePath ?? "未配置").split(/[\\/]/).filter(Boolean).at(-1)}</code>
+                </div>
+              </div>
               <div className="messages" ref={messagesRef}>
-                {messages.map((item) => <div key={item.id} className={`message ${item.role}`}><span>{item.role === "assistant" ? "D" : "YOU"}</span><p>{item.text}</p></div>)}
+                {!conversationLoading && messages.length === 0 && (
+                  <div className="message assistant conversation-empty">
+                    <span>D</span>
+                    <p>当前会话只读取本项目工作空间的记忆。可以直接描述你想验证或修改的游戏体验。</p>
+                  </div>
+                )}
+                {messages.map((item) => <div key={item.id} className={`message ${item.role}`}><span>{item.role === "assistant" ? "D" : item.role === "system" ? "SYS" : "YOU"}</span><p>{item.text}</p></div>)}
                 {busy && <div className="thinking"><Sparkles size={15} /><span>Director is compiling a structured change…</span></div>}
               </div>
               <div className="prompt-box">
                 <textarea
+                  disabled={conversationLoading || activeConversationArchived}
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                   onKeyDown={(event) => {
@@ -2432,10 +2929,10 @@ export function App() {
                       void submitMessage();
                     }
                   }}
-                  placeholder="例如：把过热做得更紧张，让玩家必须在贪刀和主动释放之间判断"
+                  placeholder={activeConversationArchived ? "已归档会话只读；点击上方恢复后才能继续" : "例如：把过热做得更紧张，让玩家必须在贪刀和主动释放之间判断"}
                   rows={3}
                 />
-                <button onClick={() => void submitMessage()} disabled={busy || !message.trim()}><Send size={16} />发送</button>
+                <button onClick={() => void submitMessage()} disabled={busy || conversationLoading || activeConversationArchived || !activeConversationId || !message.trim()}><Send size={16} />发送</button>
               </div>
               <div className="prompt-examples">
                 <button onClick={() => setMessage("把过热做得更紧张，让玩家在贪刀和主动释放之间判断")}>收紧过热决策</button>
@@ -2531,7 +3028,7 @@ export function App() {
                   <button className="primary-action" disabled={busy || proposalStale || previewFindings.some((finding) => finding.severity === "hard")} onClick={() => void applyProposal()}><GitBranch size={16} />直接提交主线修订 {proposal.patch.baseRevision + 1}<ArrowRight size={16} /></button>
                   <button className="scenario-action" disabled={busy || proposalStale} onClick={() => void createScenarioFromProposal()}><FlaskConical size={15} />放入 Iteration Lab 推演</button>
                   <button className="text-action" disabled={busy || proposalStale} onClick={() => void saveSketchOnly()}><Layers3 size={13} />仅保存为不承诺的草图</button>
-                  <button className="text-action subtle" onClick={() => { setProposal(null); setPreviewFindings([]); setImpactReport(null); }}>放弃这次候选</button>
+                  <button className="text-action subtle" onClick={() => void abandonProposal()}>放弃这次候选</button>
                 </div>
               ) : (
                 <div className="gate-summary">
@@ -3502,12 +3999,12 @@ export function App() {
                     ["openai", "OpenAI 兼容 API", "配置 Base URL、模型与 API Key"],
                     ["deepseek", "DeepSeek 直连", "使用 DEEPSEEK_API_KEY 或保存本机密钥"],
                     ["codex", "本地 Codex CLI", "复用本机 Provider、模型、配置与认证"],
-                    ["claude_code", "本地 Claude Code", "复用本机 Claude Code 登录"]
+                    ["claude_code", "本地 Claude Code", "复用本机模型、Provider、设置与认证"]
                   ] as const).map(([id, label, detail]) => (
                     <button key={id} type="button" className={`ai-provider-option ${aiProvider === id ? "active" : ""}`} onClick={() => setAiProvider(id)}>
                       <strong>{label}</strong><small>{detail}</small>
                       {id === "codex" && <em className={state.aiSettings.codex.available && state.aiSettings.codex.authenticated !== false ? "available" : "missing"}>{state.aiSettings.codex.available ? (state.aiSettings.codex.authenticated === false ? "已安装 · 未配置认证" : `复用 · ${state.aiSettings.codex.effectiveProvider ?? "default"} / ${state.aiSettings.codex.effectiveModel ?? "默认模型"}`) : "未检测到 CLI"}</em>}
-                      {id === "claude_code" && <em className={state.aiSettings.claudeCode.available && state.aiSettings.claudeCode.authenticated !== false ? "available" : "missing"}>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "已安装 · 未登录" : `已检测 · ${state.aiSettings.claudeCode.version?.match(/\d+\.\d+\.\d+/)?.[0] ?? "可用"}`) : "未检测到 CLI"}</em>}
+                      {id === "claude_code" && <em className={state.aiSettings.claudeCode.available && state.aiSettings.claudeCode.authenticated !== false ? "available" : "missing"}>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "已安装 · 未配置认证" : `复用 · ${state.aiSettings.claudeCode.effectiveProvider} / ${state.aiSettings.claudeCode.effectiveModel ?? "默认模型"}`) : "未检测到 CLI"}</em>}
                     </button>
                   ))}
                 </div>
@@ -3546,8 +4043,15 @@ export function App() {
                 {aiProvider === "claude_code" && (
                   <div className="settings-form-grid">
                     <label><span>Claude Code 命令</span><input value={claudeCommand} onChange={(event) => setClaudeCommand(event.target.value)} placeholder="claude" /></label>
-                    <label><span>模型覆盖（可选）</span><input value={claudeModel} onChange={(event) => setClaudeModel(event.target.value)} placeholder="留空使用本机默认" /></label>
-                    <div className="settings-wide cli-probe"><strong>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "Claude Code 已安装，但尚未登录" : "本机 Claude Code 已就绪") : "未检测到 Claude Code CLI"}</strong><code>{state.aiSettings.claudeCode.detectedPath ?? "请填写可执行命令或完整路径"}</code><small>{!state.aiSettings.claudeCode.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.claudeCode.authenticated === false ? "请先在终端运行 claude auth login，再重新保存配置。" : "以 restricted + 禁用工具模式运行，只返回 DesignPatch JSON。"}</small></div>
+                    <label><span>模型覆盖（可选）</span><input value={claudeModel} onChange={(event) => setClaudeModel(event.target.value)} placeholder={`留空沿用：${state.aiSettings.claudeCode.effectiveModel ?? "本机默认模型"}`} /></label>
+                    <div className="settings-wide cli-probe">
+                      <strong>{state.aiSettings.claudeCode.available ? (state.aiSettings.claudeCode.authenticated === false ? "Claude Code 已安装，但未发现可用认证" : "本机 Claude Code 配置已接入") : "未检测到 Claude Code CLI"}</strong>
+                      <code>{state.aiSettings.claudeCode.detectedPath ?? "请填写可执行命令或完整路径"}</code>
+                      <span><b>Provider</b> {state.aiSettings.claudeCode.effectiveProvider} · <b>模型</b> {state.aiSettings.claudeCode.effectiveModel ?? "由 Claude Code 默认决定"} · <b>推理</b> {state.aiSettings.claudeCode.effort} · <b>认证</b> {state.aiSettings.claudeCode.authSource}</span>
+                      <span><b>配置</b> {state.aiSettings.claudeCode.configPath ?? "未发现 settings.json"}{state.aiSettings.claudeCode.globalConfigPath ? ` · ${state.aiSettings.claudeCode.globalConfigPath}` : ""}</span>
+                      {state.aiSettings.claudeCode.baseUrl && <span><b>Base URL</b> {state.aiSettings.claudeCode.baseUrl}</span>}
+                      <small>{!state.aiSettings.claudeCode.available ? "请填写可执行命令或完整路径，再保存配置。" : state.aiSettings.claudeCode.authenticated === false ? "请先在终端完成 Claude Code 认证，再重新保存配置。" : "只读复用本机 Claude Code 认证、模型与 Provider；单次 print 使用 safe-mode 禁用插件、MCP、记忆自动发现和工具，不持久化平台会话。"}</small>
+                    </div>
                   </div>
                 )}
                 <div className="settings-actions">

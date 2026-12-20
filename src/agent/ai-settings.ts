@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { FoundryDatabase, parseJson } from "../core/database.js";
 import { commandInvocation, readVersion, resolveExecutableCommand } from "../adapters/tools.js";
 import { inspectCodexConfig } from "./codex-config.js";
+import { inspectClaudeConfig } from "./claude-config.js";
 
 export type AIProviderKind = "demo" | "openai" | "deepseek" | "codex" | "claude_code";
 
@@ -62,6 +63,14 @@ export type AISettingsPublic = {
     authenticated: boolean | null;
     detectedPath: string | null;
     version: string | null;
+    configPath: string | null;
+    globalConfigPath: string | null;
+    reusedUserConfig: boolean;
+    effectiveModel: string | null;
+    effectiveProvider: string;
+    baseUrl: string | null;
+    effort: string;
+    authSource: "api-key-env" | "auth-token-env" | "api-key-helper" | "local-cli" | "none";
   };
 };
 
@@ -117,7 +126,9 @@ export class AISettingsService {
   publicSettings(): AISettingsPublic {
     const settings = this.get();
     const codex = this.detect("codex", settings.codex.command);
+    const claude = this.detect("claude_code", settings.claudeCode.command);
     const codexConfig = inspectCodexConfig();
+    const claudeConfig = inspectClaudeConfig();
     const providerEnvReady = codexConfig.envKeyNames.some((name) => Boolean(process.env[name]));
     const authJsonPresent = existsSync(`${codexConfig.homeDir}/auth.json`);
     const codexAuthenticated = providerEnvReady || authJsonPresent ? true : codex.authenticated;
@@ -130,7 +141,8 @@ export class AISettingsService {
           : codexAuthenticated === false
             ? "none"
             : "unknown";
-    const claude = this.detect("claude_code", settings.claudeCode.command);
+    const claudeAuthenticated =
+      claudeConfig.authSource === "local-cli" ? claude.authenticated : true;
     const key = settings.openai.apiKey;
     const deepseekKey = settings.deepseek.apiKey;
     return {
@@ -164,9 +176,20 @@ export class AISettingsService {
         command: settings.claudeCode.command,
         model: settings.claudeCode.model,
         available: claude.available,
-        authenticated: claude.authenticated,
+        authenticated: claudeAuthenticated,
         detectedPath: claude.path,
-        version: claude.version
+        version: claude.version,
+        configPath: claudeConfig.settingsExists ? claudeConfig.settingsPath : null,
+        globalConfigPath: existsSync(claudeConfig.globalConfigPath) ? claudeConfig.globalConfigPath : null,
+        reusedUserConfig: claudeConfig.settingsExists || existsSync(claudeConfig.globalConfigPath),
+        effectiveModel: settings.claudeCode.model || claudeConfig.model,
+        effectiveProvider: claudeConfig.provider,
+        baseUrl: claudeConfig.baseUrl,
+        effort: claudeConfig.effort,
+        authSource:
+          claudeAuthenticated === false
+            ? "none"
+            : claudeConfig.authSource
       }
     };
   }
