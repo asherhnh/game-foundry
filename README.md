@@ -70,7 +70,7 @@ outputs\启动 Game Foundry.exe
 - G1 无硬阻塞通过后，在 **Slice Room** 启动 G2；Director 根据当前项目生成可核对的切片合同草案。
 - 合同冻结代表性内容族、循环暴露、目标平台/输入/分辨率/FPS、最终品质描述和排除项；冻结后不再允许原地修改。
 - 目标平台输入与性能必须由当前切片重新产生有效技术证据；G1 旧证据不能冒充 G2 检查。
-- 冻结后必须新建真人 `player_behavior` 与 `echo` 实验；G1 旧玩家证据不会自动通过 G2。
+- 冻结后必须新建真人 `player_behavior` 与 `echo` 实验；G2 回响实验可直接在 Experiment Lab 顶部选择“回响 · echo”创建。G1 旧玩家证据不会自动通过 G2。
 - 商业或公开传播项目需记录至少 3 名首次接触目标玩家：能复述玩法、记得具体瞬间、主动继续、能向朋友描述，四项均需至少 2 个正向且严格多于负向。
 - 最终品质样例必须是项目工作目录内真实文件；平台计算 SHA-256，人只做接受或退回。文件变化会使旧确认立即失效。
 - 产能预测只能使用已进入游戏并通过验收的实际单位成本，或乐观/正常/悲观三档；单位公式至少 20% 缓冲、剩余至少 3 个同类单位；正常档超期时 G2 保持阻塞，先砍范围再重算。
@@ -100,6 +100,7 @@ outputs\启动 Game Foundry.exe
   - 7 类资产/字体/第三方/AI 来源授权台账
   - 候选发布材料与 6 类玩家福祉检查
 - 条件测试若标为“不适用”，必须写明当前构建不适用的依据；必做项不能跳过。
+- RC 冻结前可在测试矩阵添加／移除**项目专项测试**（必做或条件适用，例如手柄热插拔、低配显卡帧率）；它们与平台矩阵共用同一 G4 门禁并进入冻结快照。
 - S1/S2 不能延期或接受，只能修复后绑定真实整合构建完成回归验证；S3/S4 必须明确验证、延期或接受并留理由。
 - 资产授权台账只有来源、授权、证据位置齐全且被接受才算闭合。
 - 候选发布材料由 AI 根据项目、真实 Alpha 构建 MANIFEST 与 G2 品质样例生成；价格与支持入口由人确认，引用的产物必须实际存在。
@@ -211,7 +212,7 @@ pnpm run dev:server
 
 #### 实验严谨性
 
-- 假设、目标玩家、正／负／模糊信号在测试前锁定。
+- 实验创建时可选择 `player_behavior`（真人行为）或 `echo`（回响）证据类型；在记录第一条观察前，名称、目标玩家、样本下限、假设与三种信号均可编辑，第一条观察落库后自动锁定，防止事后修改判定标准；要改只能新建实验。
 - 玩家行为实验至少 2 名不同参与者；同一参与者重复记录、大小写变化不凑数。
 - 通过必须同时满足：样本下限、至少一次正向行为、正向数量严格多于负向。
 - 平局、零正、负向多数均不能 `passed`；可如实记录 `failed` 或 `inconclusive`。
@@ -255,7 +256,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 86 项自动测试
+pnpm test                 # 当前 87 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -271,6 +272,7 @@ pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
 pnpm run smoke:projects-ui       # 首页、新建、切换、编辑名称与说明、归档、恢复、确认删除
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
+pnpm run smoke:experiment-ui     # 回响实验创建、实验设计编辑与持久化、首条观察后锁定
 pnpm run smoke:director-ui       # Director 对话、局部影响图四投影、缩放/聚焦/全屏
 pnpm run smoke:conversation-ui   # 会话持久化、重命名、归档/恢复、项目记忆隔离
 pnpm run smoke:systems-ui        # 数值系统建模、可编辑字段、模拟、关系分析、证据指纹
@@ -285,11 +287,11 @@ pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-上述会启动隔离临时数据库和本地服务的 13 套浏览器回归：`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:director-ui`、`smoke:conversation-ui`、`smoke:systems-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui`；手动 UI smoke 需要先启动 `dev:server`。
+上述会启动隔离临时数据库和本地服务的 14 套浏览器回归：`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:experiment-ui`、`smoke:director-ui`、`smoke:conversation-ui`、`smoke:systems-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui`；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 86 项自动测试与 13 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 87 项自动测试与 14 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -298,6 +300,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
 - 当前没有全玩法可视化编程器；Systems & Numbers Studio 已支持数值系统的可视化建模、编辑、模拟与分析，但新的 Godot 玩法机制仍通过 `GameMechanismPlugin` 一次注册。
 - 本地 Codex CLI 已实测只读复用当前 `CODEX_HOME` 的 Provider、模型、Profile 与认证并实际调用自选 Provider（DeepSeek）；本地 Claude Code 已适配本机配置读取与调用（本机尚未登录认证）。
+- 实验设计支持首条观察前编辑、首条观察后锁定；可创建 `echo` 回响实验用于 G2；Beta 测试矩阵支持项目专项测试并纳入 G4 门禁。
 
 ### 环境设置：AI 提供方与项目目录
 
@@ -382,7 +385,7 @@ pnpm run dev:server
 - After G1 has no hard blockers, start G2 in **Slice Room**; Director generates an editable slice contract draft from the current project.
 - Freezing locks the representative content family, loop exposure, target platform/input/resolution/FPS, final-quality description and exclusions.
 - Platform/input and performance checks must be produced for the frozen slice; old G1 evidence cannot masquerade as G2 checks.
-- New post-freeze human `player_behavior` and `echo` experiments are required; old G1 player evidence does not pass G2.
+- New post-freeze human `player_behavior` and `echo` experiments are required; the `echo` experiment can be created directly from the Experiment Lab evidence-kind selector. Old G1 player evidence does not pass G2.
 - Commercial/public projects require at least 3 first-contact players across four dimensions: restate gameplay, remember a moment, want to continue and describe it to a friend. Each dimension needs at least 2 positives and a strict positive majority.
 - The final-quality sample must be a real file inside the project workspace. The platform hashes it with SHA-256; the human accepts or rejects it. Later file changes invalidate the approval.
 - Capacity uses only accepted actual unit costs or optimistic/normal/pessimistic estimates. The unit formula requires at least 3 remaining similar units and at least 20% buffer; an over-capacity normal estimate blocks G2 until scope is cut.
@@ -407,6 +410,7 @@ pnpm run dev:server
 
 - After Alpha freeze enters G4, start acceptance in **Beta & RC Room**. The platform creates five required tests, six conditional tests, every Alpha Beta-risk item, S1–S4 defect flow, seven asset/font/third-party/AI rights records, candidate release materials and six player-welfare checks.
 - Conditional tests marked not applicable must include a concrete reason; required tests cannot be skipped.
+- Before RC freeze, the test matrix accepts project-specific tests (required or conditional, e.g. controller hot-plug or low-end GPU frame rate). They share the same G4 gate and are captured in the frozen RC snapshot.
 - S1/S2 defects cannot be deferred or accepted; they close only as verified against a real integrated regression build. S3/S4 need an explicit verified/deferred/accepted disposition and reason.
 - A rights record closes only when source, license and proof location are present and accepted.
 - AI prepares candidate store materials from the project, real Alpha build manifest and G2 quality artifact; the human confirms price and support path. Referenced artifacts must exist.
@@ -489,6 +493,7 @@ All three share the same Director, bounded search, scenario, experiment, trace, 
 - SQLite CAS, immutable revision snapshots, nested savepoints and atomic promote/outcome/tournament operations.
 - Rollback creates a new revision; old evidence is recalculated by dependency digest and history remains intact.
 - Player-behavior pass requires at least 2 distinct participants, at least one preset positive behavior, and positive count strictly greater than negative count.
+- Experiment design is editable before the first observation (name, evidence kind `player_behavior`/`echo`, target players, sample floor, hypothesis and three signals) and locks automatically after the first observation, preventing post-hoc criteria changes.
 - Experiments bind to an exact scenario revision; stale experiments are historical-only.
 - G1 requires fresh technical + player evidence, an active experiment covered through `validates`, and every active pillar reachable through `produces/supports`.
 - Real Godot trace binding to session, experiment, scenario revision, engine and build digest; scripted traces never become human evidence.
@@ -503,6 +508,7 @@ pnpm build
 pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
+pnpm run smoke:experiment-ui
 pnpm run smoke:director-ui
 pnpm run smoke:conversation-ui
 pnpm run smoke:systems-ui
@@ -518,7 +524,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 86 passing tests. Thirteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 87 passing tests. Fourteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
@@ -529,6 +535,7 @@ The current automated suite has 86 passing tests. Thirteen isolated browser smok
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
 - There is no full visual gameplay programmer yet. Systems & Numbers Studio supports visual modeling, editing, simulation and analysis of numeric systems; new Godot gameplay mechanics are still registered through one `GameMechanismPlugin`.
 - Local Codex CLI has been verified to reuse the current `CODEX_HOME` provider/model/profiles/auth read-only and actually call a self-selected provider (DeepSeek). Local Claude Code config reuse and invocation are implemented; this machine is not authenticated.
+- Experiment design is editable before the first observation and locked afterwards; `echo` experiments can be created from the UI for G2; Beta Room accepts project-specific tests that feed the G4 gate.
 
 See also:
 

@@ -80,7 +80,22 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
     assert.equal(started.beta?.welfare.length, 6);
     assert.ok(runtime.evidence.gates(project.id).find((gate) => gate.gate === "G4")!.blockers.some((item) => item.code === "GF-G4-RC"));
 
-    let state = started;
+    let state = runtime.beta.addTest(project.id, { title: "手柄热插拔后输入不丢失", applicability: "required" });
+    const customRequired = state.tests.find((item) => item.title === "手柄热插拔后输入不丢失")!;
+    assert.equal(customRequired.category, "project_specific");
+    assert.equal(customRequired.status, "not_run");
+    assert.equal(customRequired.buildId, buildId);
+    assert.ok(state.freezeBlockers.some((item) => item.includes("手柄热插拔后输入不丢失")));
+    state = runtime.beta.addTest(project.id, { title: "低配显卡 30 FPS", applicability: "conditional" });
+    const customConditional = state.tests.find((item) => item.title === "低配显卡 30 FPS")!;
+    assert.equal(customConditional.category, "project_specific");
+    assert.throws(() => runtime.beta.addTest(project.id, { title: "手柄热插拔后输入不丢失", applicability: "required" }), /同名/);
+    assert.throws(() => runtime.beta.addTest(project.id, { title: "   ", applicability: "required" }), /不能为空/);
+    assert.throws(() => runtime.beta.removeTest(project.id, started.tests[0].id), /只能移除项目自定义测试/);
+    state = runtime.beta.removeTest(project.id, customConditional.id);
+    assert.equal(state.tests.some((item) => item.id === customConditional.id), false);
+    assert.equal(state.tests.some((item) => item.id === customRequired.id), true);
+
     state = await runtime.beta.captureStoreMedia(project.id);
     assert.equal(state.media?.buildId, buildId);
     assert.match(state.media!.screenshot.sha256, /^[a-f0-9]{64}$/);
@@ -98,12 +113,13 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
       true
     );
 
-    for (const item of started.tests) {
+    for (const item of state.tests) {
       state =
         item.applicability === "required"
           ? runtime.beta.updateTest(project.id, item.id, { status: "passed", note: `Verified on ${buildId}` })
           : runtime.beta.updateTest(project.id, item.id, { status: "not_applicable", note: "当前本地离线单机构建不包含该功能。" });
     }
+    assert.equal(state.tests.find((item) => item.id === customRequired.id)?.status, "passed");
     assert.equal(state.freezeBlockers.some((item) => item.includes("测试矩阵")), false);
 
     state = runtime.beta.addDefect(project.id, { summary: "启动后黑屏", severity: "S1", details: "Windows 11 首次启动" });
@@ -158,6 +174,8 @@ test("G4 Beta closes test matrix, S1/S2, rights, materials and welfare before fr
     assert.ok(runtime.evidence.list(project.id).some((item) => item.kind === "verifier"));
     assert.ok(runtime.evidence.list(project.id).some((item) => item.kind === "rights"));
     assert.throws(() => runtime.beta.updateTest(project.id, state.tests[0].id, { status: "failed" }), /RC 已冻结/);
+    assert.throws(() => runtime.beta.addTest(project.id, { title: "太晚添加的测试", applicability: "required" }), /RC 已冻结/);
+    assert.throws(() => runtime.beta.removeTest(project.id, customRequired.id), /RC 已冻结/);
   } finally {
     runtime.database.close();
     rmSync(root, { recursive: true, force: true });

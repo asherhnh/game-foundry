@@ -145,6 +145,27 @@ try {
   }
 
   await page.getByRole("tab", { name: /测试矩阵/ }).click();
+  await page.getByLabel("项目专项测试名称").fill("手柄热插拔后输入不丢失");
+  await page.getByLabel("项目专项测试适用性").selectOption("required");
+  await page.getByRole("button", { name: "添加项目专项测试" }).click();
+  const customRequiredRow = page.locator(".beta-test-list article").filter({ hasText: "手柄热插拔后输入不丢失" });
+  await customRequiredRow.waitFor();
+  await customRequiredRow.getByText("项目专项", { exact: true }).waitFor();
+  await page.getByLabel("项目专项测试名称").fill("低配显卡 30 FPS 稳定");
+  await page.getByLabel("项目专项测试适用性").selectOption("conditional");
+  await page.getByRole("button", { name: "添加项目专项测试" }).click();
+  const customConditionalRow = page.locator(".beta-test-list article").filter({ hasText: "低配显卡 30 FPS 稳定" });
+  await customConditionalRow.waitFor();
+  await customConditionalRow.getByRole("button", { name: "移除" }).click();
+  await customConditionalRow.waitFor({ state: "detached" });
+  const afterCustomTests = runtime.beta.stateFor(project.id);
+  if (!afterCustomTests.tests.some((item) => item.title === "手柄热插拔后输入不丢失" && item.category === "project_specific" && item.applicability === "required")) {
+    throw new Error("Custom required beta test was not persisted through the UI.");
+  }
+  if (afterCustomTests.tests.some((item) => item.title === "低配显卡 30 FPS 稳定")) {
+    throw new Error("Removed custom beta test still exists.");
+  }
+
   const firstTest = page.locator(".beta-test-list article").filter({ hasText: "构建冒烟" });
   await firstTest.locator("input").fill(`通过：${buildId} 在 Windows 11 启动、运行并退出`);
   await firstTest.getByRole("button", { name: "通过" }).click();
@@ -210,6 +231,9 @@ try {
   if (frozen.beta?.status !== "rc_frozen" || !frozen.beta.manifest || !existsSync(frozen.beta.manifest.path)) {
     throw new Error("RC manifest was not frozen to disk.");
   }
+  if (!frozen.tests.some((item) => item.title === "手柄热插拔后输入不丢失" && item.category === "project_specific" && item.status === "passed")) {
+    throw new Error("Custom project test did not enter the frozen RC snapshot.");
+  }
   if (runtime.evidence.gates(project.id).find((gate) => gate.gate === "G4")?.status !== "passed") {
     throw new Error("G4 gate did not pass after RC freeze.");
   }
@@ -237,6 +261,7 @@ try {
         storeMediaCaptured: true,
         storeMediaFrames: capturedMedia.video.frames,
         assetCandidateAccepted: true,
+        customProjectTestPersisted: true,
         welfareChecksPassed: welfareCategories.length,
         rcFrozen: true,
         rcManifestSha256: frozen.beta.manifest!.sha256,

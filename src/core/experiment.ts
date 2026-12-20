@@ -218,6 +218,79 @@ export class ExperimentService {
     return this.get(id);
   }
 
+  updateDesign(
+    experimentId: string,
+    input: {
+      name?: string;
+      hypothesis?: string;
+      targetPlayers?: string;
+      positiveSignal?: string;
+      negativeSignal?: string;
+      ambiguousSignal?: string;
+      evidenceKind?: EvidenceKind;
+      requiredParticipants?: number;
+    }
+  ): ExperimentRecord {
+    const experiment = this.get(experimentId);
+    if (experiment.status === "completed" || experiment.status === "abandoned") {
+      throw new Error("已完成或已放弃的实验不能再修改设计；请新建实验。");
+    }
+    if (experiment.bindingStale) {
+      throw new Error("实验绑定的是旧推演修订；请为当前推演新建实验。");
+    }
+    if (experiment.observations.length > 0) {
+      throw new Error("已经记录了观察，实验设计已锁定，防止事后修改判定标准；如需调整请新建实验。");
+    }
+    const allowedEvidenceKinds: EvidenceKind[] = ["player_behavior", "echo", "technical", "rights", "verifier"];
+    if (input.evidenceKind !== undefined && !allowedEvidenceKinds.includes(input.evidenceKind)) {
+      throw new Error(`不支持的证据类型：${String(input.evidenceKind)}`);
+    }
+    const text = (label: string, value: string | undefined, fallback: string, maxLength: number): string => {
+      if (value === undefined) return fallback;
+      if (typeof value !== "string") throw new Error(`${label}必须是文本。`);
+      const trimmed = value.trim();
+      if (!trimmed) throw new Error(`${label}不能为空。`);
+      if (trimmed.length > maxLength) throw new Error(`${label}不能超过 ${maxLength} 个字符。`);
+      return trimmed;
+    };
+    const name = text("实验名称", input.name, experiment.name, 120);
+    const hypothesis = text("假设", input.hypothesis, experiment.hypothesis, 600);
+    const targetPlayers = text("目标玩家", input.targetPlayers, experiment.targetPlayers, 300);
+    const positiveSignal = text("预期行为信号", input.positiveSignal, experiment.positiveSignal, 300);
+    const negativeSignal = text("负面信号", input.negativeSignal, experiment.negativeSignal, 300);
+    const ambiguousSignal = text("模糊信号", input.ambiguousSignal, experiment.ambiguousSignal, 300);
+    const evidenceKind = input.evidenceKind ?? experiment.evidenceKind;
+    const minimumParticipants = evidenceKind === "player_behavior" ? 2 : 1;
+    let requiredParticipants = experiment.requiredParticipants;
+    if (input.requiredParticipants !== undefined) {
+      const requested = Math.trunc(Number(input.requiredParticipants));
+      if (!Number.isFinite(requested) || requested < 1) throw new Error("样本下限必须是正整数。");
+      if (requested > 100) throw new Error("样本下限不能超过 100 人。");
+      requiredParticipants = requested;
+    }
+    requiredParticipants = Math.max(minimumParticipants, requiredParticipants);
+    this.database.db
+      .prepare(
+        `UPDATE experiments SET
+           name = ?, hypothesis = ?, target_players = ?, positive_signal = ?, negative_signal = ?,
+           ambiguous_signal = ?, evidence_kind = ?, required_participants = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        name,
+        hypothesis,
+        targetPlayers,
+        positiveSignal,
+        negativeSignal,
+        ambiguousSignal,
+        evidenceKind,
+        requiredParticipants,
+        nowIso(),
+        experimentId
+      );
+    return this.get(experimentId);
+  }
+
   get(id: string): ExperimentRecord {
     const row = this.database.db.prepare("SELECT * FROM experiments WHERE id = ?").get(id) as ExperimentRow | undefined;
     if (!row) throw new Error(`Unknown experiment: ${id}`);

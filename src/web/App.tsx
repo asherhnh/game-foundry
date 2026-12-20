@@ -9,6 +9,7 @@ import { ReleaseRoom, type ReleaseState } from "./ReleaseRoom";
 import { OnlineRoom, type OnlineState } from "./OnlineRoom";
 import { LocalImpactMap } from "./LocalImpactMap";
 import type { ImpactReport } from "./impact-map-model";
+import { ExperimentDesignEditor, type ExperimentDesignInput } from "./ExperimentDesignEditor";
 import {
   Activity,
   Archive,
@@ -32,6 +33,7 @@ import {
   ExternalLink,
   GitBranch,
   Hammer,
+  Lock,
   MessageSquareText,
   PackageCheck,
   Pencil,
@@ -668,6 +670,15 @@ function traceSignalLabel(signal: TraceSignal): string {
   return "无法判断";
 }
 
+function evidenceKindLabel(kind: string): string {
+  if (kind === "player_behavior") return "真人行为证据 · player_behavior";
+  if (kind === "echo") return "回响证据 · echo";
+  if (kind === "technical") return "技术证据 · technical";
+  if (kind === "rights") return "授权证据 · rights";
+  if (kind === "verifier") return "独立验证 · verifier";
+  return kind;
+}
+
 function providerLabel(provider: AISettingsPublic["provider"]): string {
   if (provider === "openai") return "OpenAI 兼容 API";
   if (provider === "deepseek") return "DeepSeek 直连";
@@ -772,6 +783,8 @@ export function App() {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null);
   const [selectedExperimentId, setSelectedExperimentId] = useState<string | null>(null);
   const [experimentScenarioId, setExperimentScenarioId] = useState<string>("");
+  const [experimentCreateKind, setExperimentCreateKind] = useState<"player_behavior" | "echo">("player_behavior");
+  const [editingExperimentId, setEditingExperimentId] = useState<string | null>(null);
   const [observationParticipant, setObservationParticipant] = useState("P1");
   const [observationPhase, setObservationPhase] = useState("core_loop");
   const [observationElapsed, setObservationElapsed] = useState("45");
@@ -2179,6 +2192,7 @@ export function App() {
     if (!scenarioId) return;
     const scenario = state.scenarios.find((item) => item.id === scenarioId);
     if (!scenario) return;
+    const isEcho = experimentCreateKind === "echo";
     setBusy(true);
     try {
       const result = await api<{ experiment: ExperimentRecord }>("/api/experiments", {
@@ -2186,18 +2200,51 @@ export function App() {
         body: JSON.stringify({
           projectId: state.project.id,
           scenarioId,
-          name: `试玩验证：${scenario.name}`,
-          hypothesis: "首次接触玩家会理解当前方案，并出现预期选择，而不是机械重复或放弃。",
-          targetPlayers: "首次接触目标体验的玩家；熟人和开发者只作诊断",
-          positiveSignal: "无需帮助主动继续、重试，并能说出一次具体取舍",
-          negativeSignal: "停顿、误读、放弃，或只执行无意识的固定循环",
-          ambiguousSignal: "完成流程但说不出选择原因，或口头说好却立即停止"
+          evidenceKind: experimentCreateKind,
+          requiredParticipants: 2,
+          name: isEcho ? `回响验证：${scenario.name}` : `试玩验证：${scenario.name}`,
+          hypothesis: isEcho
+            ? "玩过的人能用自己的话复述这套体验的一个具体瞬间或取舍，而不只是记得画面或按钮。"
+            : "首次接触玩家会理解当前方案，并出现预期选择，而不是机械重复或放弃。",
+          targetPlayers: isEcho
+            ? "玩过当前方案的目标玩家；原样记录复述与联想，不替玩家总结"
+            : "首次接触目标体验的玩家；熟人和开发者只作诊断",
+          positiveSignal: isEcho
+            ? "能主动说出一个具体规则、一次取舍或一个记得住的瞬间，并与真实玩法一致"
+            : "无需帮助主动继续、重试，并能说出一次具体取舍",
+          negativeSignal: isEcho
+            ? "只能复述画面或按钮，记不起任何选择、规则或瞬间，或描述与真实玩法矛盾"
+            : "停顿、误读、放弃，或只执行无意识的固定循环",
+          ambiguousSignal: isEcho
+            ? "只说“还行／不错”但说不出任何具体内容，需要主持人提示才能回忆"
+            : "完成流程但说不出选择原因，或口头说好却立即停止"
         })
       });
       await refresh();
       setSelectedExperimentId(result.experiment.id);
+      setEditingExperimentId(null);
     } catch (experimentError) {
       setError(experimentError instanceof Error ? experimentError.message : String(experimentError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateExperimentDesign(experimentId: string, design: ExperimentDesignInput): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      await api<{ experiment: ExperimentRecord }>(`/api/experiments/${encodeURIComponent(experimentId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(design)
+      });
+      await refresh();
+      setEditingExperimentId(null);
+      return true;
+    } catch (designError) {
+      setError(designError instanceof Error ? designError.message : String(designError));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2380,6 +2427,13 @@ export function App() {
     state?.experiments.find((experiment) => experiment.id === selectedExperimentId) ??
     state?.experiments[0] ??
     null;
+  const selectedExperimentEditable = Boolean(
+    selectedExperiment &&
+    (selectedExperiment.status === "running" || selectedExperiment.status === "planned") &&
+    !selectedExperiment.bindingStale &&
+    selectedExperiment.observations.length === 0 &&
+    ["player_behavior", "echo"].includes(selectedExperiment.evidenceKind)
+  );
   const activeLab = state?.labs.find((lab) => lab.active) ?? null;
   const selectedLabSessions = (state?.labSessions ?? []).filter(
     (view) => view.session.experimentId === selectedExperiment?.id
@@ -3584,11 +3638,15 @@ export function App() {
                   </span>
                 </div>
                 <div className="experiment-create">
-                  <select value={experimentScenarioId || selectedScenario?.id || state?.scenarios.find((item) => item.status === "open")?.id || ""} onChange={(event) => setExperimentScenarioId(event.target.value)}>
+                  <select aria-label="实验绑定推演" value={experimentScenarioId || selectedScenario?.id || state?.scenarios.find((item) => item.status === "open")?.id || ""} onChange={(event) => setExperimentScenarioId(event.target.value)}>
                     <option value="">选择开放推演</option>
                     {state?.scenarios.filter((item) => item.status === "open").map((scenario) => <option key={scenario.id} value={scenario.id}>{scenario.name} · r{scenario.previewRevision}</option>)}
                   </select>
-                  <button onClick={() => void createExperimentForScenario()} disabled={busy || !state?.scenarios.some((item) => item.status === "open")}><Play size={14} />建立试玩实验</button>
+                  <select aria-label="新实验证据类型" value={experimentCreateKind} onChange={(event) => setExperimentCreateKind(event.target.value as "player_behavior" | "echo")}>
+                    <option value="player_behavior">玩家行为 · player_behavior</option>
+                    <option value="echo">回响 · echo（G2 验收）</option>
+                  </select>
+                  <button onClick={() => void createExperimentForScenario()} disabled={busy || !state?.scenarios.some((item) => item.status === "open")}><Play size={14} />{experimentCreateKind === "echo" ? "建立回响实验" : "建立试玩实验"}</button>
                 </div>
               </div>
               <div className="experiment-layout">
@@ -3620,19 +3678,41 @@ export function App() {
                       <div>
                         <span className={`experiment-outcome outcome-${selectedExperiment.outcome ?? selectedExperiment.status}`}>{selectedExperiment.outcome?.toUpperCase() ?? selectedExperiment.status.toUpperCase()}</span>
                         <h3>{selectedExperiment.name}</h3>
-                        <p>{selectedExperiment.targetPlayers} · {selectedExperiment.evidenceKind} · 样本下限 {selectedExperiment.requiredParticipants} 名不同参与者</p>
+                        <p>{selectedExperiment.targetPlayers} · {evidenceKindLabel(selectedExperiment.evidenceKind)} · 样本下限 {selectedExperiment.requiredParticipants} 名不同参与者</p>
                       </div>
-                      {selectedExperiment.scenarioId && (
-                        <button className="scenario-link" onClick={() => { setSelectedScenarioId(selectedExperiment.scenarioId); setView("iterations"); }}>
-                          <FlaskConical size={14} />查看绑定推演<ChevronRight size={14} />
-                        </button>
-                      )}
+                      <div className="experiment-head-actions">
+                        {selectedExperimentEditable && editingExperimentId !== selectedExperiment.id && (
+                          <button className="experiment-edit-button" disabled={busy} onClick={() => setEditingExperimentId(selectedExperiment.id)}>
+                            <Pencil size={13} />编辑实验设计
+                          </button>
+                        )}
+                        {selectedExperiment.scenarioId && (
+                          <button className="scenario-link" onClick={() => { setSelectedScenarioId(selectedExperiment.scenarioId); setView("iterations"); }}>
+                            <FlaskConical size={14} />查看绑定推演<ChevronRight size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="hypothesis-band">
-                      <small>HYPOTHESIS</small>
-                      <p>{selectedExperiment.hypothesis}</p>
-                    </div>
+                    {selectedExperimentEditable && editingExperimentId === selectedExperiment.id ? (
+                      <ExperimentDesignEditor
+                        key={selectedExperiment.id}
+                        experiment={selectedExperiment}
+                        busy={busy}
+                        onSave={(design) => updateExperimentDesign(selectedExperiment.id, design)}
+                        onCancel={() => setEditingExperimentId(null)}
+                      />
+                    ) : (
+                      <>
+                        <div className="hypothesis-band">
+                          <small>HYPOTHESIS</small>
+                          <p>{selectedExperiment.hypothesis}</p>
+                        </div>
+                        {selectedExperimentEditable && (
+                          <p className="experiment-design-editable-note"><Pencil size={12} />实验尚未记录观察，可点右上角“编辑实验设计”修改假设、信号、证据类型与样本下限。</p>
+                        )}
+                      </>
+                    )}
                     {selectedExperiment.bindingStale && (
                       <div className="stale-scenario-banner experiment-stale-banner">
                         <CircleAlert size={15} />
@@ -3640,11 +3720,18 @@ export function App() {
                       </div>
                     )}
 
-                    <div className="signal-grid">
-                      <div className="signal-card positive"><small>PASS SIGNAL</small><p>{selectedExperiment.positiveSignal}</p></div>
-                      <div className="signal-card negative"><small>FAIL SIGNAL</small><p>{selectedExperiment.negativeSignal}</p></div>
-                      <div className="signal-card ambiguous"><small>AMBIGUOUS</small><p>{selectedExperiment.ambiguousSignal}</p></div>
-                    </div>
+                    {!(selectedExperimentEditable && editingExperimentId === selectedExperiment.id) && (
+                      <>
+                        <div className="signal-grid">
+                          <div className="signal-card positive"><small>{selectedExperiment.evidenceKind === "echo" ? "ECHO · POSITIVE" : "PASS SIGNAL"}</small><p>{selectedExperiment.positiveSignal}</p></div>
+                          <div className="signal-card negative"><small>FAIL SIGNAL</small><p>{selectedExperiment.negativeSignal}</p></div>
+                          <div className="signal-card ambiguous"><small>AMBIGUOUS</small><p>{selectedExperiment.ambiguousSignal}</p></div>
+                        </div>
+                        {!selectedExperimentEditable && selectedExperiment.observations.length > 0 && (selectedExperiment.status === "running" || selectedExperiment.status === "planned") && (
+                          <p className="experiment-design-editable-note locked"><Lock size={12} />已有观察记录，实验设计已锁定；如需修改判定标准，请新建实验。</p>
+                        )}
+                      </>
+                    )}
 
                     <div className="window-capture">
                       <div className="capture-head">

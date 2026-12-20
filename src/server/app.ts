@@ -829,6 +829,28 @@ async function handleApi(
     return;
   }
 
+  if (url.pathname === "/api/beta/tests/custom" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; title?: string; applicability?: "required" | "conditional" }>(request);
+    if (!body.title?.trim() || !body.applicability) throw new Error("项目专项测试名称和适用性不能为空。");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      beta: runtime.beta.addTest(targetProject, { title: body.title, applicability: body.applicability }),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/beta/tests/custom/remove" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; testId?: string }>(request);
+    if (!body.testId) throw new Error("testId is required.");
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      beta: runtime.beta.removeTest(targetProject, body.testId),
+      gates: runtime.evidence.gates(targetProject)
+    });
+    return;
+  }
+
   if (url.pathname === "/api/beta/defects" && request.method === "POST") {
     const body = await readJson<{ projectId?: string; summary?: string; severity?: "S1" | "S2" | "S3" | "S4"; details?: string }>(request);
     if (!body.summary || !body.severity) throw new Error("summary and severity are required.");
@@ -1302,6 +1324,36 @@ async function handleApi(
       requiredParticipants: body.requiredParticipants
     });
     sendJson(response, 200, { experiment });
+    return;
+  }
+
+  const experimentRoute = /^\/api\/experiments\/([^/]+)$/.exec(url.pathname);
+  if (experimentRoute && request.method === "PATCH") {
+    const body = await readJson<{
+      name?: string;
+      hypothesis?: string;
+      targetPlayers?: string;
+      positiveSignal?: string;
+      negativeSignal?: string;
+      ambiguousSignal?: string;
+      evidenceKind?: "player_behavior" | "echo" | "technical" | "rights" | "verifier";
+      requiredParticipants?: number;
+    }>(request);
+    if (body.evidenceKind !== undefined && !["player_behavior", "echo", "technical", "rights", "verifier"].includes(body.evidenceKind)) {
+      throw new Error("evidenceKind 必须是 player_behavior、echo、technical、rights 或 verifier。");
+    }
+    sendJson(response, 200, {
+      experiment: runtime.experiments.updateDesign(decodeURIComponent(experimentRoute[1]), {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.hypothesis !== undefined ? { hypothesis: body.hypothesis } : {}),
+        ...(body.targetPlayers !== undefined ? { targetPlayers: body.targetPlayers } : {}),
+        ...(body.positiveSignal !== undefined ? { positiveSignal: body.positiveSignal } : {}),
+        ...(body.negativeSignal !== undefined ? { negativeSignal: body.negativeSignal } : {}),
+        ...(body.ambiguousSignal !== undefined ? { ambiguousSignal: body.ambiguousSignal } : {}),
+        ...(body.evidenceKind !== undefined ? { evidenceKind: body.evidenceKind } : {}),
+        ...(body.requiredParticipants !== undefined ? { requiredParticipants: body.requiredParticipants } : {})
+      })
+    });
     return;
   }
 

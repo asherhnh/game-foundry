@@ -281,3 +281,71 @@ test("meeting the participant floor is not enough to pass when no expected behav
     database.close();
   }
 });
+
+test("experiment design is editable before the first observation and locks afterwards", async () => {
+  const { database, graph, director, iterations, experiments } = setup();
+  try {
+    const proposal = await director.propose("让释放窗口更值得等待", graph.getState(DEMO_PROJECT_ID));
+    const scenario = iterations.createScenario({ projectId: DEMO_PROJECT_ID, name: proposal.patch.title, proposal });
+    const experiment = experiments.create({
+      projectId: DEMO_PROJECT_ID,
+      scenarioId: scenario.id,
+      name: "试玩验证：默认",
+      hypothesis: "默认假设",
+      targetPlayers: "首次接触玩家",
+      positiveSignal: "主动重试",
+      negativeSignal: "立即放弃",
+      ambiguousSignal: "说不清",
+      evidenceKind: "echo",
+      requiredParticipants: 1
+    });
+    const echoEdited = experiments.updateDesign(experiment.id, {
+      name: "  回响验证：释放窗口  ",
+      hypothesis: "玩家能复述等待高风险窗口的取舍。",
+      targetPlayers: "玩过当前方案的目标玩家",
+      positiveSignal: "能主动说出一次等待或释放的取舍",
+      negativeSignal: "只记得按钮与画面",
+      ambiguousSignal: "只说不错但说不出细节",
+      requiredParticipants: 2
+    });
+    assert.equal(echoEdited.name, "回响验证：释放窗口");
+    assert.equal(echoEdited.evidenceKind, "echo");
+    assert.equal(echoEdited.requiredParticipants, 2);
+    assert.equal(echoEdited.hypothesis, "玩家能复述等待高风险窗口的取舍。");
+    assert.equal(echoEdited.positiveSignal, "能主动说出一次等待或释放的取舍");
+    assert.equal(echoEdited.observations.length, 0);
+
+    const switched = experiments.updateDesign(experiment.id, { evidenceKind: "player_behavior", requiredParticipants: 1 });
+    assert.equal(switched.evidenceKind, "player_behavior");
+    assert.equal(switched.requiredParticipants, 2);
+    assert.throws(() => experiments.updateDesign(experiment.id, { name: "   " }), /不能为空/);
+    assert.throws(() => experiments.updateDesign(experiment.id, { requiredParticipants: 0 }), /正整数/);
+    assert.throws(() => experiments.updateDesign(experiment.id, { hypothesis: "x".repeat(601) }), /600/);
+    assert.throws(() => experiments.updateDesign("exp_missing", { name: "x" }), /Unknown experiment/);
+
+    experiments.addObservation({
+      experimentId: experiment.id,
+      participant: "P1",
+      phase: "core_loop",
+      elapsedSeconds: 38,
+      behavior: "在危险窗口前停手并等下一次机会",
+      quote: "这次我忍住了，想等更稳的时候再放。",
+      signal: "positive"
+    });
+    assert.throws(() => experiments.updateDesign(experiment.id, { hypothesis: "事后修改判定标准" }), /已锁定/);
+    experiments.addObservation({
+      experimentId: experiment.id,
+      participant: "P2",
+      phase: "core_loop",
+      elapsedSeconds: 44,
+      behavior: "同样选择等待并解释了自己的取舍",
+      quote: "我等了一下再用，比较稳。",
+      signal: "positive"
+    });
+    const completed = experiments.decideOutcome(experiment.id, "passed");
+    assert.equal(completed.status, "completed");
+    assert.throws(() => experiments.updateDesign(experiment.id, { name: "完成后改名" }), /已完成或已放弃/);
+  } finally {
+    database.close();
+  }
+});

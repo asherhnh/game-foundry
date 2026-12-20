@@ -26,6 +26,7 @@
     "smoke:projects-ui": "tsx scripts/project-ui-smoke.ts",
     "smoke:settings-ui": "tsx scripts/settings-ui-smoke.ts",
     "smoke:research-ui": "tsx scripts/research-ui-smoke.ts",
+    "smoke:experiment-ui": "tsx scripts/experiment-ui-smoke.ts",
     "smoke:systems-ui": "tsx scripts/systems-ui-smoke.ts",
     "smoke:slice-ui": "tsx scripts/slice-ui-smoke.ts",
     "smoke:production-ui": "tsx scripts/production-ui-smoke.ts",

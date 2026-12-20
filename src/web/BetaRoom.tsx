@@ -118,6 +118,12 @@ function recommendedBetaTab(beta: BetaState): BetaTab {
   return "gate";
 }
 
+function testCategoryLabel(category: string): string {
+  if (category === "project_specific") return "项目专项";
+  if (category === "beta_risk") return "Beta 风险";
+  return category;
+}
+
 export function BetaRoom({
   projectId,
   projectStage,
@@ -138,6 +144,8 @@ export function BetaRoom({
   const [message, setMessage] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [testNotes, setTestNotes] = useState<Record<string, string>>({});
+  const [customTestTitle, setCustomTestTitle] = useState("");
+  const [customTestApplicability, setCustomTestApplicability] = useState<"required" | "conditional">("required");
   const [defectSummary, setDefectSummary] = useState("");
   const [defectSeverity, setDefectSeverity] = useState<BetaDefect["severity"]>("S3");
   const [defectDetails, setDefectDetails] = useState("");
@@ -258,6 +266,25 @@ export function BetaRoom({
     );
   }
 
+  async function addCustomTest() {
+    const title = customTestTitle.trim();
+    if (!title) return;
+    await act(
+      "/api/beta/tests/custom",
+      { method: "POST", body: JSON.stringify({ projectId, title, applicability: customTestApplicability }) },
+      `项目专项测试“${title}”已加入矩阵并纳入 G4 门禁。`
+    );
+    setCustomTestTitle("");
+  }
+
+  async function removeCustomTest(test: BetaTest) {
+    await act(
+      "/api/beta/tests/custom/remove",
+      { method: "POST", body: JSON.stringify({ projectId, testId: test.id }) },
+      `项目专项测试“${test.title}”已移除。`
+    );
+  }
+
   async function addDefect() {
     if (!defectSummary.trim()) return;
     await act(
@@ -369,12 +396,24 @@ export function BetaRoom({
 
             {activeTab === "tests" && <section className="beta-section room-first">
               <div className="beta-section-title"><div><FileCheck2 size={18} /><strong>01 · 适用性测试矩阵</strong><small>{beta.tests.filter((test) => test.status === "passed").length}/{beta.tests.length} 通过</small></div></div>
+              {!frozen && (
+                <div className="beta-custom-test-form">
+                  <input aria-label="项目专项测试名称" maxLength={120} value={customTestTitle} onChange={(event) => setCustomTestTitle(event.target.value)} placeholder="当前项目特有的风险，例如：手柄热插拔后输入不丢失" />
+                  <select aria-label="项目专项测试适用性" value={customTestApplicability} onChange={(event) => setCustomTestApplicability(event.target.value as "required" | "conditional")}>
+                    <option value="required">必做</option>
+                    <option value="conditional">条件适用</option>
+                  </select>
+                  <button disabled={working || !customTestTitle.trim()} onClick={() => void addCustomTest()}>添加项目专项测试</button>
+                  <small>自定义测试与平台矩阵使用同一门禁：必做项必须通过；条件项可通过、失败或写明依据后标不适用。</small>
+                </div>
+              )}
               <div className="beta-test-list">
                 {beta.tests.map((test) => (
                   <article key={test.id} className={`status-${test.status}`}>
-                    <div><span>{test.applicability === "required" ? "必做" : "条件适用"}</span><strong>{test.title}</strong><small>{test.category}</small></div>
+                    <div><span>{test.applicability === "required" ? "必做" : "条件适用"}</span><strong>{test.title}</strong><small>{testCategoryLabel(test.category)}</small></div>
                     <input aria-label={`${test.title} 证据或依据`} disabled={frozen} value={testNotes[test.id] ?? test.note} onChange={(event) => setTestNotes({ ...testNotes, [test.id]: event.target.value })} placeholder={test.applicability === "conditional" ? "不适用时必须写依据；通过时写证据" : "写构建、环境与真实结果"} />
                     <div className="beta-test-actions">
+                      {!frozen && test.category === "project_specific" && <button className="beta-test-remove" disabled={working} onClick={() => void removeCustomTest(test)} aria-label={`移除项目专项测试 ${test.title}`}>移除</button>}
                       <button disabled={frozen || working} onClick={() => void setTestStatus(test, "passed")}>通过</button>
                       <button disabled={frozen || working} onClick={() => void setTestStatus(test, "failed")}>失败</button>
                       {test.applicability === "conditional" && <button disabled={frozen || working} onClick={() => void setTestStatus(test, "not_applicable")}>不适用</button>}

@@ -453,6 +453,66 @@ export class BetaService {
     return this.stateFor(projectId);
   }
 
+  addTest(projectId: string, input: { title: string; applicability: "required" | "conditional" }): BetaState {
+    const beta = this.getBeta(projectId);
+    if (!beta) throw new Error("先启动 Beta 与 RC 验收，再添加项目专项测试。");
+    if (beta.status === "rc_frozen") throw new Error("RC 已冻结，不再新增测试矩阵项。");
+    const project = this.graph.getProject(projectId);
+    if (project.isSample) throw new Error("示例项目只读，不能添加项目专项测试。");
+    if (input.applicability !== "required" && input.applicability !== "conditional") {
+      throw new Error("测试适用性必须是必做或条件适用。");
+    }
+    const title = input.title.trim();
+    if (!title) throw new Error("项目专项测试名称不能为空。");
+    if (title.length > 120) throw new Error("项目专项测试名称不能超过 120 个字符。");
+    const existing = this.tests(projectId);
+    if (existing.some((test) => test.title.trim().toLocaleLowerCase() === title.toLocaleLowerCase())) {
+      throw new Error(`测试矩阵已存在同名项：${title}`);
+    }
+    const alpha = this.production.stateFor(projectId).alpha;
+    const id = `test_${randomUUID().slice(0, 10)}`;
+    const now = nowIso();
+    this.database.db
+      .prepare(
+        `INSERT INTO g4_test_matrix(id,project_id,category,title,applicability,status,note,build_id,updated_at)
+         VALUES (?,?,?,?,?, 'not_run', '', ?, ?)`
+      )
+      .run(id, projectId, "project_specific", title, input.applicability, alpha?.currentBuildId ?? null, now);
+    this.graph.appendAudit(
+      projectId,
+      project.revision,
+      "User via Beta Room",
+      "beta.test.add",
+      id,
+      { title, applicability: input.applicability },
+      now
+    );
+    return this.stateFor(projectId);
+  }
+
+  removeTest(projectId: string, testId: string): BetaState {
+    const beta = this.getBeta(projectId);
+    if (!beta) throw new Error("尚未启动 Beta 与 RC 验收。");
+    if (beta.status === "rc_frozen") throw new Error("RC 已冻结，不再移除测试矩阵项。");
+    const test = this.tests(projectId).find((item) => item.id === testId);
+    if (!test) throw new Error("未知测试矩阵项。");
+    if (test.category !== "project_specific") {
+      throw new Error("只能移除项目自定义测试；平台必做项、条件项和 Alpha 风险项不可删除。");
+    }
+    const now = nowIso();
+    this.database.db.prepare("DELETE FROM g4_test_matrix WHERE project_id = ? AND id = ?").run(projectId, testId);
+    this.graph.appendAudit(
+      projectId,
+      this.graph.getProject(projectId).revision,
+      "User via Beta Room",
+      "beta.test.remove",
+      testId,
+      { title: test.title, applicability: test.applicability },
+      now
+    );
+    return this.stateFor(projectId);
+  }
+
   addDefect(projectId: string, input: { summary: string; severity: "S1" | "S2" | "S3" | "S4"; details?: string }): BetaState {
     if (this.getBeta(projectId)?.status === "rc_frozen") throw new Error("RC 已冻结，不再登记新缺陷。");
     const summary = input.summary.trim();
