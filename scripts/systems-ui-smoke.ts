@@ -166,7 +166,16 @@ try {
   if (desktop.verticalOverflow > 2) throw new Error(`Systems Studio scrolls the document: ${JSON.stringify(desktop)}`);
 
   await page.getByRole("button", { name: /保存到修订 r3/ }).click();
-  await page.getByText(/已写入修订 r3/).waitFor({ timeout: 20_000 });
+  await page
+    .getByText(/已写入修订 r3/)
+    .waitFor({ timeout: 20_000 })
+    .catch(async (error) => {
+      const banners = await page.locator(".error-banner, .systems-message, .systems-hard-banner").allTextContents();
+      const actions = await page.locator(".systems-head-actions").allTextContents();
+      const debugProject = runtime.graph.listProjects().find((item) => item.name === "Ember Ring")!;
+      const debugModel = runtime.graph.getNodes(debugProject.id).find((node) => node.id === "mechanic:overheat")?.data.systemModel as { name?: string } | undefined;
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nUI errors: ${JSON.stringify({ banners, actions, browserErrors: errors, revision: runtime.graph.getProject(debugProject.id).revision, modelName: debugModel?.name })}`);
+    });
   const project = runtime.graph.listProjects().find((item) => item.name === "Ember Ring")!;
   const persistedNode = runtime.graph.getNodes(project.id).find((node) => node.id === "mechanic:overheat")!;
   const persistedModel = persistedNode.data.systemModel as ReturnType<typeof import("../src/core/system-model.js").createHeatLoopSystemModel>;

@@ -1,6 +1,6 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { FoundryRuntime } from "../core/foundry.js";
@@ -8,6 +8,7 @@ import { GraphService, GraphValidationError, RevisionConflictError } from "../co
 import { analyzeDesign } from "../core/rules.js";
 import { analyzeSimulation } from "../core/simulation.js";
 import { stableHash } from "../core/evidence.js";
+import { createDirectory, listDirectory } from "../core/directory-browser.js";
 import {
   SYSTEM_MODEL_VERSION,
   SystemModelSchema,
@@ -353,25 +354,14 @@ async function handleApi(
     sendJson(response, 200, projectListPayload(project));
     return;
   }
-  if (url.pathname === "/api/system/pick-directory" && request.method === "POST") {
-    const body = await readJson<{ initialPath?: string }>(request);
-    const escaped = (body.initialPath ?? "").replace(/'/g, "''");
-    const script =
-      "Add-Type -AssemblyName System.Windows.Forms;" +
-      "$owner=New-Object System.Windows.Forms.Form;$owner.TopMost=$true;" +
-      "$dialog=New-Object System.Windows.Forms.FolderBrowserDialog;" +
-      "$dialog.Description='选择 Game Foundry 项目目录';$dialog.ShowNewFolderButton=$true;" +
-      `if('${escaped}' -ne ''){$dialog.SelectedPath='${escaped}'};` +
-      "if($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK){" +
-      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;Write-Output $dialog.SelectedPath}";
-    const picked = spawnSync(
-      "powershell.exe",
-      ["-NoProfile", "-STA", "-Command", script],
-      { encoding: "utf8", windowsHide: true, timeout: 120_000 }
-    );
-    if (picked.error) throw picked.error;
-    const selected = `${picked.stdout ?? ""}`.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? "";
-    sendJson(response, 200, { cancelled: !selected, workspacePath: selected || null });
+  if (url.pathname === "/api/system/directories/list" && request.method === "POST") {
+    const body = await readJson<{ path?: string; strict?: boolean }>(request);
+    sendJson(response, 200, { listing: listDirectory({ path: body.path, strict: body.strict === true }) });
+    return;
+  }
+  if (url.pathname === "/api/system/directories/create" && request.method === "POST") {
+    const body = await readJson<{ parent?: string; name?: string }>(request);
+    sendJson(response, 200, { listing: createDirectory({ parent: body.parent, name: body.name }) });
     return;
   }
   if (url.pathname === "/api/conversations" && request.method === "GET") {

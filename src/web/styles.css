@@ -1976,3 +1976,59 @@ nav { display: grid; gap: 5px; }
   .room-shell > .slice-message { margin-left: 16px; margin-right: 16px; }
   .slice-view .room-scroll .slice-two-columns { grid-template-columns: 1fr; }
 }
+
+/* In-page workspace folder picker */
+.dir-picker-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 24px; background: rgba(4, 7, 5, .78); backdrop-filter: blur(8px); }
+.dir-picker-dialog { width: min(780px, 100%); max-height: min(720px, calc(100vh - 48px)); display: flex; flex-direction: column; border: 1px solid #405043; border-radius: 16px; background: #161c17; box-shadow: 0 32px 110px rgba(0, 0, 0, .62); outline: none; overflow: hidden; }
+.dir-picker-head { flex: none; display: flex; justify-content: space-between; gap: 16px; padding: 18px 20px 14px; border-bottom: 1px solid #2c372e; background: linear-gradient(180deg, #1b231c, #171d18); }
+.dir-picker-head small { color: #7ea183; font: 12px var(--mono); letter-spacing: .12em; }
+.dir-picker-head h3 { margin: 5px 0 4px; color: #f0f1e8; font: 22px Georgia, serif; font-weight: 500; }
+.dir-picker-head p { margin: 0; color: #8c998e; font-size: 12px; line-height: 1.5; }
+.dir-picker-close { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #364438; border-radius: 8px; background: #1d251f; color: #a9b6ab; cursor: pointer; }
+.dir-picker-close:hover:not(:disabled) { border-color: #566b59; color: #eef0e8; }
+.dir-picker-close:disabled { opacity: .4; cursor: default; }
+.dir-picker-address { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; padding: 12px 20px 8px; }
+.dir-picker-address button, .dir-picker-create button, .dir-picker-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #445547; border-radius: 7px; background: #202a22; color: #c5d2c6; padding: 8px 10px; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.dir-picker-address button:disabled, .dir-picker-create button:disabled, .dir-picker-actions button:disabled { opacity: .38; cursor: default; }
+.dir-picker-address input, .dir-picker-create input { width: 100%; min-width: 0; border: 1px solid #3d4b40; border-radius: 7px; background: #0f1410; color: #e2e7dd; padding: 8px 10px; font-size: 12px; outline: none; }
+.dir-picker-address input:focus, .dir-picker-create input:focus { border-color: #6f8a74; }
+.dir-picker-roots { flex: none; display: flex; gap: 5px; flex-wrap: wrap; padding: 0 20px 10px; }
+.dir-picker-roots button { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #344238; border-radius: 999px; background: #171e19; color: #94a698; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+.dir-picker-roots button.active { border-color: #56705b; background: #203026; color: #d7e4d8; }
+.dir-picker-body { flex: 1; min-height: 220px; max-height: 360px; overflow-y: auto; margin: 0 20px; border: 1px solid #303c33; border-radius: 9px; background: #101511; }
+.dir-picker-list { display: grid; align-content: start; padding: 6px; gap: 2px; }
+.dir-picker-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 6px; background: transparent; color: #c7d2c8; padding: 8px 9px; font-size: 13px; text-align: left; cursor: pointer; }
+.dir-picker-row:hover { background: #1c2a21; color: #f0f4ec; }
+.dir-picker-row svg:first-child { color: #e2b66d; }
+.dir-picker-row svg:last-child { color: #64756a; }
+.dir-picker-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir-picker-state, .dir-picker-empty { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 210px; padding: 20px; color: #849388; text-align: center; font-size: 13px; }
+.dir-picker-empty svg { color: #6f8e75; }
+.dir-picker-empty small { color: #6f7e73; font-size: 12px; }
+.dir-picker-loading { display: flex; align-items: center; gap: 6px; padding: 8px 12px; color: #8da094; font-size: 12px; }
+.dir-picker-state { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.dir-picker-truncated { margin: 4px 8px 6px; color: #a8966d; font-size: 12px; }
+.dir-picker-spin { animation: dir-picker-spin .9s linear infinite; }
+@keyframes dir-picker-spin { to { transform: rotate(360deg); } }
+.dir-picker-error, .dir-picker-notice { flex: none; display: flex; align-items: center; gap: 7px; margin: 9px 20px 0; border-radius: 7px; padding: 8px 10px; font-size: 12px; line-height: 1.45; }
+.dir-picker-error { border: 1px solid #6b3e39; background: #2c1b19; color: #f0aaa3; }
+.dir-picker-notice { border: 1px solid #3d6045; background: #1b2a1f; color: #b9d6bc; }
+.dir-picker-create { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 10px 20px 0; }
+.dir-picker-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 12px; padding: 13px 20px; border-top: 1px solid #2b352d; background: #141a15; }
+.dir-picker-current { min-width: 0; display: grid; gap: 3px; }
+.dir-picker-current small { color: #7e8f83; font-size: 12px; }
+.dir-picker-current code { overflow: hidden; color: #a9c1ad; font: 12px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.dir-picker-actions { flex: none; display: flex; gap: 7px; }
+.dir-picker-actions .dir-picker-confirm { border-color: #d86b3c; background: var(--accent); color: #24130a; font-weight: 750; }
+.dir-picker-actions .dir-picker-cancel { background: #1d251e; }
+@media (max-width: 760px) {
+  .dir-picker-backdrop { padding: 8px; }
+  .dir-picker-dialog { max-height: calc(100vh - 16px); }
+  .dir-picker-address { padding-left: 12px; padding-right: 12px; }
+  .dir-picker-roots { padding-left: 12px; padding-right: 12px; }
+  .dir-picker-body { margin-left: 12px; margin-right: 12px; }
+  .dir-picker-error, .dir-picker-notice { margin-left: 12px; margin-right: 12px; }
+  .dir-picker-create { padding-left: 12px; padding-right: 12px; }
+  .dir-picker-foot { flex-direction: column; align-items: stretch; padding-left: 12px; padding-right: 12px; }
+  .dir-picker-actions { justify-content: flex-end; }
+}

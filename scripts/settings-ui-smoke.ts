@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createFoundry, FoundryRuntime } from "../src/core/foundry.js";
@@ -33,8 +33,11 @@ try {
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors: string[] = [];
+  let expectMissingFolderError = false;
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    if (message.type() !== "error") return;
+    if (expectMissingFolderError && message.text().includes("400")) return;
+    errors.push(message.text());
   });
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -106,6 +109,49 @@ try {
   if (!existsSync(workspace) || runtime.graph.getProject(project.id).workspacePath !== workspace) {
     throw new Error("Project workspace path was not persisted or created.");
   }
+
+  // 选择目录：内置网页文件夹选择器（浏览、上一级、新建文件夹、选择并保存）。
+  const pickerParent = path.join(tempRoot, "picker-parent");
+  mkdirSync(path.join(pickerParent, "existing-child"), { recursive: true });
+  await page.getByRole("button", { name: /选择目录/ }).click();
+  const picker = page.getByRole("dialog", { name: "选择项目文件夹" });
+  await picker.waitFor();
+  await page.getByLabel("文件夹路径").fill(pickerParent);
+  await picker.getByRole("button", { name: "前往", exact: true }).click();
+  const existingChild = page.locator(".dir-picker-row").filter({ hasText: "existing-child" });
+  await existingChild.waitFor();
+  await existingChild.click();
+  await page.locator(".dir-picker-current code").filter({ hasText: path.join(pickerParent, "existing-child") }).waitFor();
+  await picker.getByRole("button", { name: /上一级/ }).click();
+  await page.locator(".dir-picker-current code").filter({ hasText: pickerParent }).waitFor();
+  await page.getByLabel("新文件夹名称").fill("picked-workspace");
+  await picker.getByRole("button", { name: "新建文件夹" }).click();
+  await page.getByText("已新建并进入：picked-workspace", { exact: true }).waitFor();
+  const pickedWorkspace = path.join(pickerParent, "picked-workspace");
+  if (!existsSync(pickedWorkspace)) throw new Error("Directory picker did not create the new folder on disk.");
+  await page.locator(".dir-picker-current code").filter({ hasText: pickedWorkspace }).waitFor();
+  await picker.getByRole("button", { name: "选择当前文件夹" }).click();
+  await picker.waitFor({ state: "detached" });
+  if ((await workspaceInput.inputValue()) !== pickedWorkspace) throw new Error("Directory picker did not fill the settings workspace input.");
+  await page.getByRole("button", { name: "保存目录", exact: true }).click();
+  await page.getByText(`项目工作目录已更新：${pickedWorkspace}`, { exact: false }).waitFor();
+  if (runtime.graph.getProject(project.id).workspacePath !== pickedWorkspace) {
+    throw new Error("Picked workspace was not saved through the settings API.");
+  }
+
+  // 路径错误要显示明确原因，取消不改动已有输入。
+  await page.getByRole("button", { name: /选择目录/ }).click();
+  await picker.waitFor();
+  await page.getByLabel("文件夹路径").fill(path.join(pickerParent, "missing-folder"));
+  expectMissingFolderError = true;
+  await picker.getByRole("button", { name: "前往", exact: true }).click();
+  await page.getByText(/文件夹不存在/).waitFor();
+  await page.waitForTimeout(120);
+  expectMissingFolderError = false;
+  await picker.getByRole("button", { name: "取消", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  if ((await workspaceInput.inputValue()) !== pickedWorkspace) throw new Error("Cancelling the directory picker changed the workspace input.");
+
   const settingsLayout = await inspectTypography();
   if (settingsLayout.minimumFont < 12) throw new Error(`Settings text is too small: ${settingsLayout.minimumFont}px`);
   if (settingsLayout.horizontalOverflow > 2) throw new Error(`Desktop Settings overflows by ${settingsLayout.horizontalOverflow}px.`);

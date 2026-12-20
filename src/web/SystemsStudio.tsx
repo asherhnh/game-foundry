@@ -346,8 +346,11 @@ export function SystemsStudio({
   useEffect(() => {
     setPlaying(false);
     setPlayhead(null);
-    setMessage(null);
   }, [draftFingerprint]);
+
+  useEffect(() => {
+    setMessage(null);
+  }, [projectId]);
 
   useEffect(() => {
     setNodeIdDraft(selectedNode ?? "");
@@ -442,6 +445,7 @@ export function SystemsStudio({
     setCreatingNew(false);
     setSelectedNodeId(nodeId);
     loadedKeyRef.current = "";
+    setMessage(null);
   }
 
   function startNew(template: "blank" | "heat") {

@@ -10,6 +10,7 @@ import { OnlineRoom, type OnlineState } from "./OnlineRoom";
 import { LocalImpactMap } from "./LocalImpactMap";
 import type { ImpactReport } from "./impact-map-model";
 import { ExperimentDesignEditor, type ExperimentDesignInput } from "./ExperimentDesignEditor";
+import { DirectoryPickerDialog } from "./DirectoryPickerDialog";
 import {
   Activity,
   Archive,
@@ -731,6 +732,7 @@ export function App() {
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState("");
   const [editingProjectDescription, setEditingProjectDescription] = useState("");
+  const [directoryPicker, setDirectoryPicker] = useState<{ initialPath: string } | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [projectActionMessage, setProjectActionMessage] = useState<string | null>(null);
@@ -799,6 +801,7 @@ export function App() {
   const [tournamentMessage, setTournamentMessage] = useState<string | null>(null);
   const [rollbackMessage, setRollbackMessage] = useState<string | null>(null);
   const tokenRef = useRef<string>("");
+  const directoryPickerResolveRef = useRef<((value: string | null) => void) | null>(null);
   const requestedReviewsRef = useRef<Set<string>>(new Set());
   const messagesRef = useRef<HTMLDivElement>(null);
   const projectModalRef = useRef<HTMLElement>(null);
@@ -1385,17 +1388,19 @@ export function App() {
     }
   }
 
-  async function pickDirectory(initialPath: string): Promise<string | null> {
-    try {
-      const picked = await api<{ cancelled: boolean; workspacePath: string | null }>("/api/system/pick-directory", {
-        method: "POST",
-        body: JSON.stringify({ initialPath })
-      });
-      return picked.cancelled ? null : picked.workspacePath;
-    } catch (pickError) {
-      setError(pickError instanceof Error ? pickError.message : String(pickError));
-      return null;
-    }
+  function pickDirectory(initialPath: string): Promise<string | null> {
+    directoryPickerResolveRef.current?.(null);
+    setDirectoryPicker({ initialPath });
+    return new Promise((resolve) => {
+      directoryPickerResolveRef.current = resolve;
+    });
+  }
+
+  function closeDirectoryPicker(selected: string | null) {
+    const resolve = directoryPickerResolveRef.current;
+    directoryPickerResolveRef.current = null;
+    setDirectoryPicker(null);
+    resolve?.(selected);
   }
 
   async function chooseWorkspaceDirectory() {
@@ -2629,6 +2634,18 @@ export function App() {
     return <div className="project-boot-screen"><div className="brand-mark"><Hammer size={22} /></div><strong>正在打开 Game Foundry…</strong></div>;
   }
 
+  function renderDirectoryPicker() {
+    if (!directoryPicker) return null;
+    return (
+      <DirectoryPickerDialog
+        initialPath={directoryPicker.initialPath}
+        api={api}
+        onSelect={(selected) => closeDirectoryPicker(selected)}
+        onCancel={() => closeDirectoryPicker(null)}
+      />
+    );
+  }
+
   if (!state) {
     return (
       <div className="project-onboarding">
@@ -2648,6 +2665,7 @@ export function App() {
           </div>
         </main>
         {renderProjectCenter()}
+        {renderDirectoryPicker()}
       </div>
     );
   }
@@ -4177,6 +4195,7 @@ export function App() {
         )}
       </main>
       {renderProjectCenter()}
+      {renderDirectoryPicker()}
     </div>
   );
 }

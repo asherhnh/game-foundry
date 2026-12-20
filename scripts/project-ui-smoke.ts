@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createFoundry, FoundryRuntime } from "../src/core/foundry.js";
@@ -65,6 +65,20 @@ try {
   await page.getByLabel("项目名称").fill("雾港快递");
   await page.getByLabel("一句说明（可选）").fill("验证每次投递路线选择");
   await page.getByRole("button", { name: /Pulse Gate/ }).click();
+  const pickedWorkspace = path.join(tempRoot, "picked-project-workspace");
+  mkdirSync(pickedWorkspace, { recursive: true });
+  await page.getByRole("button", { name: /选择目录/ }).click();
+  await page.getByRole("dialog", { name: "选择项目文件夹" }).waitFor();
+  await page.getByLabel("文件夹路径").fill(tempRoot);
+  await page.getByRole("button", { name: "前往", exact: true }).click();
+  await page.locator(".dir-picker-row").filter({ hasText: "picked-project-workspace" }).waitFor();
+  await page.locator(".dir-picker-row").filter({ hasText: "picked-project-workspace" }).click();
+  await page.locator(".dir-picker-current code").filter({ hasText: pickedWorkspace }).waitFor();
+  await page.getByRole("button", { name: "选择当前文件夹" }).click();
+  await page.getByRole("dialog", { name: "选择项目文件夹" }).waitFor({ state: "detached" });
+  if ((await page.locator(".workspace-input-row input").inputValue()) !== pickedWorkspace) {
+    throw new Error("Directory picker did not fill the project workspace input.");
+  }
   await page.getByRole("button", { name: /创建并打开/ }).click();
   try {
     await page.getByRole("heading", { name: "雾港快递" }).waitFor({ timeout: 8000 });
@@ -76,6 +90,9 @@ try {
   let state = await api<any>("/api/state?projectId=" + encodeURIComponent((await api<any>("/api/projects")).activeProjectId));
   if (state.project.isSample || state.nodes.length !== 8 || state.scenarios.length !== 0 || state.experiments.length !== 0 || state.evidence.length !== 0 || state.tournaments.length !== 0) {
     throw new Error("Template project copied runtime data or did not copy the intent graph.");
+  }
+  if (state.project.workspacePath !== pickedWorkspace || !existsSync(pickedWorkspace)) {
+    throw new Error(`Picked project workspace was not bound: ${state.project.workspacePath}`);
   }
   const projectId = state.project.id as string;
 

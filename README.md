@@ -50,7 +50,7 @@ outputs\启动 Game Foundry.exe
 - 支持编辑项目名称和一句说明（最多 400 字）、归档、恢复；永久删除只允许已归档用户项目，并必须输入准确项目名确认。
 - 当前项目保存在服务端 `meta`，刷新或重新启动仍回到上次项目；归档当前项目后自动切到最近用户项目，否则回首页。
 - 示例项目不可重命名、归档或删除；可以主动查看或以其为模板新建。
-- 每个项目有独立工作目录。新建时可选择目录；留空自动创建到 `workspaces/<项目ID>`。也可在“环境设置”里修改当前项目目录、从系统目录选择器挑选，或直接在资源管理器打开。
+- 每个项目有独立工作目录。新建时可点“选择目录”用内置网页文件夹选择器浏览磁盘、粘贴绝对路径或新建文件夹；留空自动创建到 `workspaces/<项目ID>`。也可在“环境设置”里修改当前项目目录、用同一选择器挑选，或直接在资源管理器打开。
 - 后续生成的 Godot 微原型与设计产物写入当前项目目录的 `labs/` 等子目录；归档或永久删除只清理平台数据，不会替你删除工作目录里的源码与素材。
 - 三个内置示例使用 `.foundry/sample-workspaces/` 下的隔离目录，避免示例实验污染你的正式项目。
 
@@ -256,7 +256,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 87 项自动测试
+pnpm test                 # 当前 90 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -291,7 +291,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 87 项自动测试与 14 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 90 项自动测试与 14 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -365,7 +365,7 @@ pnpm run dev:server
 - Creating from a sample copies only the intent graph and edges, never scenarios, experiments, traces, evidence, tournaments or audit run data.
 - User projects support editing the name and one-line description (up to 400 characters), soft archive, restore and confirmed permanent deletion. Samples are read-only templates.
 - The active project is persisted server-side and restored after reload/restart.
-- Every project has its own workspace. Pick one while creating, or leave it blank to auto-create `workspaces/<projectId>`; change it later in **Environment Settings**, choose a folder through the native dialog, or open it in Explorer.
+- Every project has its own workspace. While creating a project, click **Choose folder** to use the built-in web folder picker (browse drives, paste an absolute path, or create a new folder), or leave it blank to auto-create `workspaces/<projectId>`; change it later in **Environment Settings** with the same picker, or open it in Explorer.
 - Generated Godot micro-prototypes and design artifacts go under the current project workspace (for example `labs/`). Archiving or permanently deleting a project removes platform records only; it never deletes your source files or assets.
 - Built-in samples use isolated directories under `.foundry/sample-workspaces/`.
 
@@ -524,7 +524,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 87 passing tests. Fourteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 90 passing tests. Fourteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
