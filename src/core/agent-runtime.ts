@@ -9,7 +9,7 @@ import { IterationService } from "./iteration.js";
 import { IterationMemoryService } from "./iteration-memory.js";
 import { BoardService } from "./board.js";
 import { AgentContextPack, AgentContextService, AgentRole, AgentRoom, AgentAnchor, AgentCapability } from "./agent-context.js";
-import { AgentModelClient, AgentToolCall } from "../agent/agent-model-client.js";
+import { AgentModelClient, AgentToolCall, deriveMandateDraftFromHistory } from "../agent/agent-model-client.js";
 import { DirectorGateway, DirectorProposal } from "../agent/director.js";
 import { DesignPatchSchema } from "./schema.js";
 
@@ -723,7 +723,16 @@ export class AgentRuntime {
         capabilities: capabilitiesFor(request.role)
       });
       this.updateRun(runId, { phase: "model", contextDigest: context.contextMeta.digest, contextSummary: JSON.stringify({ included: context.contextMeta.includedSections, omitted: context.contextMeta.omittedSections, approxTokens: context.contextMeta.approxTokens, refs: context.anchors.map((item) => `${item.type}:${item.id}`) }) });
-      const response = await this.modelClient.chat({ role: request.role, context, message: request.message });
+      const recentUserMessages = this.conversations
+        .get(row.project_id, row.thread_id)
+        .messages.filter((message) => message.role === "user")
+        .slice(-8)
+        .map((message) => message.content);
+      const previousMandateDraft =
+        request.role === "board_agent" && !context.board.mandate
+          ? deriveMandateDraftFromHistory(recentUserMessages)
+          : null;
+      const response = await this.modelClient.chat({ role: request.role, context, message: request.message, previousMandateDraft });
       this.updateRun(runId, { phase: "validating", provider: `${response.provider.kind}:${response.provider.model}` });
       for (const rejected of response.rejectedToolCalls ?? []) {
         this.graph.appendAudit(row.project_id, this.graph.getProject(row.project_id).revision, "Agent Runtime", "agent.tool.rejected", rejected.toolId, { reason: rejected.reason }, nowIso());

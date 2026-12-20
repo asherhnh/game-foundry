@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, CircleAlert, Clock3, FileText, Landmark, Loader2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
-import { AgentWorkspace, MandateDraftCard, type AgentApi, type AgentProviderInfo } from "./AgentWorkspace";
+import { AgentWorkspace, type AgentApi, type AgentProviderInfo } from "./AgentWorkspace";
 import "./agent-workspace.css";
 
 type Props = {
@@ -156,7 +156,6 @@ export function BoardRoom({ projectId, projectName, state, api, refresh, onOpenR
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const [editingMandate, setEditingMandate] = useState(false);
   const [hoursInput, setHoursInput] = useState("");
   const [cashInput, setCashInput] = useState("");
   const [ledgerNotice, setLedgerNotice] = useState<string | null>(null);
@@ -316,7 +315,7 @@ export function BoardRoom({ projectId, projectName, state, api, refresh, onOpenR
               <div className="board-archive-section">
                 {mandate ? (
                   <div className="board-card">
-                    <div className="board-card-head"><strong>投资授权书 v{mandate.version}</strong><button type="button" className="agent-link-button" onClick={() => setEditingMandate((current) => !current)}>{editingMandate ? "收起" : "编辑"}</button></div>
+                    <div className="board-card-head"><strong>投资授权书 v{mandate.version}</strong><small>修改请直接在 Board 对话里说</small></div>
                     <p><b>目标</b> {mandate.objective}</p>
                     <p><b>成功定义</b> {mandate.successDefinition}</p>
                     <p><b>截止</b> {dateShort(mandate.deadline)} · <b>每周</b> {mandate.weeklyHours ?? "未知"} 小时 · <b>总工时</b> {mandate.totalHours ?? "未知"}</p>
@@ -324,7 +323,6 @@ export function BoardRoom({ projectId, projectName, state, api, refresh, onOpenR
                     <p><b>风险承受</b> {mandate.riskTolerance || "未填写"}</p>
                     {mandate.redLines?.length > 0 && <p><b>底线</b> {mandate.redLines.join("；")}</p>}
                     {mandate.financialPrivacy && <p className="agent-context-privacy">财务明细仅本地预算校验，不发送给模型。</p>}
-                    {editingMandate && <MandateDraftCard api={api} projectId={projectId} expectedVersion={mandate.version} initialMandate={mandate} onConfirmed={async () => { setEditingMandate(false); await refresh(projectId); }} />}
                   </div>
                 ) : (
                   <EmptyLine>还没有投资授权书。先用左侧 Board 对话确认目标、时间、预算与底线；Board 才有判断依据。</EmptyLine>

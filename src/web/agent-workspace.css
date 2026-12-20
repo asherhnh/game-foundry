@@ -331,22 +331,12 @@
 .mandate-draft-card header div { display: inline-flex; align-items: center; gap: 6px; color: #f2e4c2; font-size: 13px; }
 .mandate-draft-card header svg { color: #e8b06c; }
 .mandate-draft-card header small { color: #9b9a83; font-size: 12px; }
-.mandate-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 8px; }
-.mandate-grid label { display: grid; gap: 3px; color: #b5b39f; font-size: 12px; }
-.mandate-grid .mandate-wide, .mandate-grid .mandate-check { grid-column: 1 / -1; }
-.mandate-grid input, .mandate-grid textarea {
-  width: 100%;
-  border: 1px solid #4b493c;
-  border-radius: 6px;
-  background: #12140f;
-  color: #e6e4d7;
-  padding: 6px 7px;
-  font-size: 12px;
-  outline: none;
-  resize: vertical;
-}
-.mandate-grid input[type="checkbox"] { width: auto; accent-color: #e6a264; }
-.mandate-check { display: flex !important; align-items: center; gap: 6px; }
+.mandate-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 8px; }
+.mandate-summary-item { display: grid; gap: 2px; min-width: 0; border: 1px solid #3d3b31; border-radius: 7px; background: #171812; padding: 6px 8px; }
+.mandate-summary-item.wide { grid-column: 1 / -1; }
+.mandate-summary-item small { color: #b69b72; font: 12px var(--mono); }
+.mandate-summary-item strong { color: #e7e2d3; font-size: 12px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
+.mandate-conversation-note { margin: 0; color: #a9b8aa; font-size: 12px; line-height: 1.45; }
 .mandate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .mandate-actions small { color: #948f7b; font-size: 12px; flex: 1; min-width: 180px; }
 
@@ -442,6 +432,7 @@
 .board-card { display: grid; gap: 5px; border: 1px solid #303f34; border-radius: 8px; background: #121a14; padding: 9px; }
 .board-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .board-card-head strong { color: #e1eadf; font-size: 13px; }
+.board-card-head small { color: #8fa394; font: 12px var(--mono); text-align: right; }
 .board-card p { margin: 0; color: #9eafa0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .board-card p b { color: #c4d4c4; font-weight: 600; margin-right: 4px; }
 .board-thesis-status { border-radius: 999px; padding: 2px 7px; font-size: 12px; border: 1px solid #4e5947; color: #c9d2be; }
@@ -516,5 +507,5 @@
   .board-room-layout { grid-template-columns: 1fr; }
   .board-archive { min-height: 300px; max-height: 420px; }
   .board-memo-card { max-height: none; }
-  .mandate-grid { grid-template-columns: 1fr; }
+  .mandate-summary-grid { grid-template-columns: 1fr; }
 }

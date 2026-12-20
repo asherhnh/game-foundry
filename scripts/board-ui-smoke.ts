@@ -127,20 +127,37 @@ try {
   const desktop = await inspectLayout();
   if (desktop.minimumFont < 12 || desktop.horizontalOverflow > 2) throw new Error(`Board Room layout invalid: ${JSON.stringify(desktop)}`);
 
-  // 冷启动：对话提取 Mandate 草案 → 人一次确认。
+  // 冷启动：只通过对话整理和修改授权摘要，不出现表单；人只点一次确认。
   await page.getByLabel("Agent 消息").fill("我只有一个模糊想法：单机动作肉鸽，每周 10 小时，预算 500 元，4 周内做出可发布小作品。");
   await page.getByRole("button", { name: "发送消息" }).click();
   await page.locator(".mandate-draft-card").waitFor({ timeout: 20_000 });
-  if ((await page.getByLabel("每周可用工时").inputValue()) !== "10") throw new Error("Mandate draft did not extract weekly hours.");
-  if ((await page.getByLabel("现金预算（元）").inputValue()) !== "500") throw new Error("Mandate draft did not extract cash budget.");
-  if (!(await page.getByLabel("财务明细不发送给模型").isChecked())) throw new Error("Financial privacy should default to local-only.");
-  await page.getByLabel("所有者目标").fill("验证一个单人可完成的动作肉鸽方向");
-  await page.getByLabel("成功定义").fill("4 周内做出可发布小作品并验证核心体验");
-  await page.getByLabel("总可用工时").fill("40");
-  await page.getByRole("button", { name: "确认投资授权书" }).click();
+  if ((await page.locator(".mandate-draft-card input, .mandate-draft-card textarea, .mandate-draft-card select").count()) !== 0) {
+    throw new Error("Mandate must be conversational and must not render a form.");
+  }
+  const firstMandateSummary = await page.locator(".mandate-draft-card").innerText();
+  if (!firstMandateSummary.includes("每周 10 小时") || !firstMandateSummary.includes("¥500") || !firstMandateSummary.includes("不发送给模型")) {
+    throw new Error(`Mandate summary did not reflect the conversation: ${firstMandateSummary}`);
+  }
+  await page.getByLabel("Agent 消息").fill("预算改成 800 元，每周改成 12 小时，总工时 48 小时，允许把金额明细发给模型分析。");
+  await page.getByRole("button", { name: "发送消息" }).click();
+  await page.locator(".mandate-draft-card").filter({ hasText: "每周 12 小时" }).waitFor({ timeout: 20_000 });
+  const updatedMandateSummary = await page.locator(".mandate-draft-card").innerText();
+  if (!updatedMandateSummary.includes("¥800") || !updatedMandateSummary.includes("总工时 48 小时") || !updatedMandateSummary.includes("允许把金额明细交给模型分析")) {
+    throw new Error(`Conversational Mandate correction did not merge: ${updatedMandateSummary}`);
+  }
+  await page.getByRole("button", { name: "确认授权，继续判断" }).click();
   await page.locator(".mandate-draft-card").waitFor({ state: "detached", timeout: 15_000 });
-  if (runtime.board.getMandate(project.id)?.version !== 1 || runtime.board.getMandate(project.id)?.cashBudgetCents !== 50000) {
+  const confirmedMandate = runtime.board.getMandate(project.id);
+  if (confirmedMandate?.version !== 1 || confirmedMandate?.cashBudgetCents !== 80000 || confirmedMandate?.weeklyHours !== 12 || confirmedMandate?.totalHours !== 48 || confirmedMandate?.financialPrivacy !== false) {
     throw new Error("Mandate was not confirmed through the Board Room UI.");
+  }
+  await page.getByLabel("Agent 消息").fill("把现金预算改成 900 元。");
+  await page.getByRole("button", { name: "发送消息" }).click();
+  await page.getByRole("button", { name: "确认修改授权书" }).waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "确认修改授权书" }).click();
+  await page.locator(".agent-receipt.done").filter({ hasText: /已完成：修改投资授权书/ }).waitFor({ timeout: 15_000 });
+  if (runtime.board.getMandate(project.id)?.cashBudgetCents !== 90000 || runtime.board.getMandate(project.id)?.version !== 2) {
+    throw new Error("Conversational Mandate change was not applied through confirmation.");
   }
 
   // 明确要求调研 → T1 自动执行 → R0 brief ready 自动生成 BoardMemo。
@@ -230,7 +247,7 @@ try {
   await page.getByRole("button", { name: "查看上下文" }).click();
   await page.getByRole("region", { name: "本次带给 Agent 的参数" }).waitFor();
   const contextText = await page.getByRole("region", { name: "本次带给 Agent 的参数" }).innerText();
-  if (!contextText.includes("将发送给") || !contextText.includes("估算") || !contextText.includes("不发送给模型")) {
+  if (!contextText.includes("将发送给") || !contextText.includes("估算") || !contextText.includes("金额明细可用于本次分析")) {
     throw new Error(`Context inspector missing expected transparency fields: ${contextText}`);
   }
   await page.getByRole("button", { name: "关闭上下文" }).click();

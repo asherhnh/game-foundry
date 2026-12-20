@@ -133,29 +133,36 @@ export function MandateDraftCard({
   onError?: (message: string) => void;
 }) {
   const source = initialMandate ?? initialDraft ?? {};
-  const [objective, setObjective] = useState(String(source.objective ?? ""));
-  const [successDefinition, setSuccessDefinition] = useState(String(source.successDefinition ?? ""));
-  const [deadline, setDeadline] = useState(source.deadline ? String(source.deadline).slice(0, 10) : "");
-  const [weeklyHours, setWeeklyHours] = useState(source.weeklyHours === null || source.weeklyHours === undefined ? "" : String(source.weeklyHours));
-  const [totalHours, setTotalHours] = useState(source.totalHours === null || source.totalHours === undefined ? "" : String(source.totalHours));
-  const [cashBudget, setCashBudget] = useState(() => (initialMandate ? (initialMandate.cashBudgetCents === null || initialMandate.cashBudgetCents === undefined ? "" : String(Number(initialMandate.cashBudgetCents) / 100)) : (source.cashBudgetCents === null || source.cashBudgetCents === undefined ? "" : String(Number(source.cashBudgetCents) / 100))));
-  const [aiBudget, setAiBudget] = useState(() => (initialMandate ? (initialMandate.aiBudgetCents === null || initialMandate.aiBudgetCents === undefined ? "" : String(Number(initialMandate.aiBudgetCents) / 100)) : (source.aiBudgetCents === null || source.aiBudgetCents === undefined ? "" : String(Number(source.aiBudgetCents) / 100))));
-  const [riskTolerance, setRiskTolerance] = useState(String(source.riskTolerance ?? ""));
-  const [redLines, setRedLines] = useState(Array.isArray(source.redLines) ? source.redLines.join("\n") : "");
-  const [financialPrivacy, setFinancialPrivacy] = useState(source.financialPrivacy !== false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const objective = String(source.objective ?? "");
+  const successDefinition = String(source.successDefinition ?? "");
+  const weeklyHours = source.weeklyHours === null || source.weeklyHours === undefined ? null : Number(source.weeklyHours);
+  const totalHours = source.totalHours === null || source.totalHours === undefined ? null : Number(source.totalHours);
+  const deadline = typeof source.deadline === "string" ? source.deadline : null;
+  const cashBudgetCents = source.cashBudgetCents === null || source.cashBudgetCents === undefined ? null : Number(source.cashBudgetCents);
+  const aiBudgetCents = source.aiBudgetCents === null || source.aiBudgetCents === undefined ? null : Number(source.aiBudgetCents);
+  const maxLossCents = source.maxLossCents === null || source.maxLossCents === undefined ? null : Number(source.maxLossCents);
+  const redLines = Array.isArray(source.redLines) ? source.redLines.map(String).filter(Boolean) : [];
+  const riskTolerance = String(source.riskTolerance ?? "");
+  const financialPrivacy = source.financialPrivacy !== false;
+  const deadlineLabel = deadline && Number.isFinite(Date.parse(deadline)) ? new Date(deadline).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }) : "未知";
+  const timeLabel = [
+    deadline ? `截止 ${deadlineLabel}` : null,
+    weeklyHours !== null ? `每周 ${weeklyHours} 小时` : null,
+    totalHours !== null ? `总工时 ${totalHours} 小时` : null
+  ].filter(Boolean).join(" · ") || "未知";
+  const budgetLabel = [
+    `现金 ${formatMoney(cashBudgetCents, String(source.currency ?? "CNY"))}`,
+    `AI／工具 ${formatMoney(aiBudgetCents, String(source.currency ?? "CNY"))}`
+  ].join(" · ");
+  const boundaryParts = [riskTolerance, maxLossCents !== null ? `最大损失 ${formatMoney(maxLossCents, String(source.currency ?? "CNY"))}` : "", ...redLines].filter(Boolean);
 
   async function confirm() {
     if (saving) return;
     setSaving(true);
     setError(null);
     try {
-      const numberOrNull = (value: string): number | null => (value.trim() === "" || !Number.isFinite(Number(value)) ? null : Number(value));
-      const yuanOrNull = (value: string): number | null => {
-        const numeric = numberOrNull(value);
-        return numeric === null ? null : Math.round(numeric * 100);
-      };
       await api("/api/board/mandate", {
         method: "PUT",
         body: JSON.stringify({
@@ -163,13 +170,14 @@ export function MandateDraftCard({
           expectedVersion,
           objective,
           successDefinition,
-          deadline: deadline ? new Date(`${deadline}T23:59:59`).toISOString() : null,
-          weeklyHours: numberOrNull(weeklyHours),
-          totalHours: numberOrNull(totalHours),
-          cashBudgetCents: yuanOrNull(cashBudget),
-          aiBudgetCents: yuanOrNull(aiBudget),
+          deadline,
+          weeklyHours,
+          totalHours,
+          cashBudgetCents,
+          aiBudgetCents,
+          maxLossCents,
           riskTolerance,
-          redLines: redLines.split(/\r?\n|，|,/).map((item) => item.trim()).filter(Boolean),
+          redLines,
           financialPrivacy
         })
       });
@@ -184,28 +192,30 @@ export function MandateDraftCard({
   }
 
   return (
-    <section className="mandate-draft-card" aria-label="投资授权书草案">
+    <section className="mandate-draft-card" aria-label="投资授权摘要">
       <header>
-        <div><Landmark size={15} /><strong>{initialMandate ? "编辑投资授权书" : "投资授权书草案 · 请确认"}</strong></div>
-        <small>{initialMandate ? `v${initialMandate.version}` : "确认后 Board 才有判断依据"}</small>
+        <div><Landmark size={15} /><strong>{initialMandate ? `投资授权书 v${initialMandate.version}` : "投资授权摘要 · 确认后生效"}</strong></div>
+        <small>{initialMandate ? "已生效" : "由对话自动整理"}</small>
       </header>
-      <div className="mandate-grid">
-        <label>所有者目标<input aria-label="所有者目标" value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="例如：用有限时间验证一个方向" /></label>
-        <label>成功定义<input aria-label="成功定义" value={successDefinition} onChange={(event) => setSuccessDefinition(event.target.value)} placeholder="例如：4 周内做出可发布小作品" /></label>
-        <label>截止日<input aria-label="授权书截止日" type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label>
-        <label>每周可用工时<input aria-label="每周可用工时" type="number" min={0} value={weeklyHours} onChange={(event) => setWeeklyHours(event.target.value)} placeholder="未知" /></label>
-        <label>总可用工时<input aria-label="总可用工时" type="number" min={0} value={totalHours} onChange={(event) => setTotalHours(event.target.value)} placeholder="未知" /></label>
-        <label>现金预算（元）<input aria-label="现金预算（元）" type="number" min={0} value={cashBudget} onChange={(event) => setCashBudget(event.target.value)} placeholder="未知" /></label>
-        <label>AI／工具预算（元）<input aria-label="AI 预算（元）" type="number" min={0} value={aiBudget} onChange={(event) => setAiBudget(event.target.value)} placeholder="未知" /></label>
-        <label>风险承受<input aria-label="风险承受" value={riskTolerance} onChange={(event) => setRiskTolerance(event.target.value)} placeholder="例如：最多损失 500 元，不加班" /></label>
-        <label className="mandate-wide">不可突破底线（每行一条）<textarea aria-label="不可突破底线" rows={2} value={redLines} onChange={(event) => setRedLines(event.target.value)} placeholder="例如：单人可完成；不做联机；不熬夜" /></label>
-        <label className="mandate-check"><input aria-label="财务明细不发送给模型" type="checkbox" checked={financialPrivacy} onChange={(event) => setFinancialPrivacy(event.target.checked)} />财务明细仅本地预算校验，不发送给模型</label>
+      <div className="mandate-summary-grid">
+        <div className="mandate-summary-item wide"><small>我想要的</small><strong>{objective || "还在听你说"}</strong></div>
+        <div className="mandate-summary-item wide"><small>怎样算成功</small><strong>{successDefinition || "还没定义，继续聊即可"}</strong></div>
+        <div className="mandate-summary-item"><small>时间与工时</small><strong>{timeLabel}</strong></div>
+        <div className="mandate-summary-item"><small>预算上限</small><strong>{budgetLabel}</strong></div>
+        <div className="mandate-summary-item wide"><small>风险与底线</small><strong>{boundaryParts.join(" · ") || "未设额外底线"}</strong></div>
+        <div className="mandate-summary-item wide"><small>财务隐私</small><strong>{financialPrivacy ? "金额明细只做本地预算校验，不发送给模型" : "允许把金额明细交给模型分析"}</strong></div>
       </div>
       {error && <p className="agent-inline-error" role="alert">{error}</p>}
-      <div className="mandate-actions">
-        <button type="button" className="agent-primary-button" disabled={saving || (!objective.trim() && !successDefinition.trim())} onClick={() => void confirm()}><Check size={14} />{saving ? "保存中…" : initialMandate ? "保存新版本" : "确认投资授权书"}</button>
-        <small>未知项可留空；Board 最多追问一个最关键数字，不会编造。</small>
-      </div>
+      {!initialMandate && (
+        <>
+          <p className="mandate-conversation-note">哪项不对，直接继续跟 Board 说，例如“预算改成 800 元”或“每周只能 6 小时”。不用填表。</p>
+          <div className="mandate-actions">
+            <button type="button" className="agent-primary-button" disabled={saving || (!objective.trim() && !successDefinition.trim())} onClick={() => void confirm()}><Check size={14} />{saving ? "确认中…" : "确认授权，继续判断"}</button>
+            <small>未知项保持未知；Board 最多追问一个最关键数字。</small>
+          </div>
+        </>
+      )}
+      {initialMandate && <p className="mandate-conversation-note">要修改授权书，直接在左侧对话里说；AI 会整理变更并给你一张确认卡。</p>}
     </section>
   );
 }
