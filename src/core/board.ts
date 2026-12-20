@@ -370,7 +370,9 @@ export class BoardService {
     private readonly evidence: EvidenceService,
     private readonly jobs: JobQueue,
     private readonly grants: GrantService
-  ) {}
+  ) {
+    this.recoverReviews();
+  }
 
   setResearch(research: ResearchService): void {
     this.research = research;
@@ -938,6 +940,33 @@ export class BoardService {
     });
   }
 
+  private recoverReviews(): void {
+    const now = nowIso();
+    const running = this.database.db
+      .prepare("SELECT * FROM board_reviews WHERE status = 'running' ORDER BY created_at ASC")
+      .all() as ReviewRow[];
+    for (const row of running) {
+      const error = "Board 复议在服务重启时被中断；未自动重放已付费模型调用，可重新召开董事会。";
+      const updated = this.database.db
+        .prepare("UPDATE board_reviews SET status = 'failed', error = ?, completed_at = ?, updated_at = ? WHERE id = ? AND status = 'running'")
+        .run(error, now, now, row.id);
+      if (Number(updated.changes) === 0) continue;
+      this.graph.appendAudit(
+        row.project_id,
+        this.graph.getProject(row.project_id).revision,
+        "Board Service",
+        "board.review.interrupted",
+        row.id,
+        { trigger: row.trigger_type },
+        now
+      );
+    }
+    const queued = this.database.db
+      .prepare("SELECT id FROM board_reviews WHERE status = 'queued' ORDER BY created_at ASC")
+      .all() as Array<{ id: string }>;
+    for (const row of queued) this.scheduleReview(row.id);
+  }
+
   async whenIdle(): Promise<void> {
     while (this.activeJobs.size) {
       await Promise.all([...this.activeJobs]);
@@ -1042,6 +1071,9 @@ export class BoardService {
   async requestManualReview(projectId: string): Promise<{ review: BoardReview | null; noChange: boolean; reason: string | null; state: BoardState }> {
     const project = this.graph.getProject(projectId);
     if (project.isSample) throw new Error("示例项目只读，不能召开董事会复议。");
+    if (!this.getMandate(projectId)) {
+      return { review: null, noChange: true, reason: "先在第一次董事会确认投资授权书，再召开正式复议。", state: this.getState(projectId) };
+    }
     const evidenceInfo = this.buildEvidenceDigest(projectId);
     const ledger = this.getLedgerPosition(projectId);
     const brief = evidenceInfo.research?.brief ?? null;
@@ -1056,9 +1088,21 @@ export class BoardService {
     if (this.aiBudgetExhausted(projectId)) {
       return { review: null, noChange: true, reason: "AI／工具预算已用尽，无法召开新的复议；补充预算后再继续。", state: this.getState(projectId) };
     }
-    const triggerKey = `manual:${evidenceInfo.evidenceDigest}:${ledger.digest}`;
-    const duplicate = this.database.db.prepare("SELECT id FROM board_reviews WHERE project_id = ? AND trigger_key = ?").get(projectId, triggerKey) as { id: string } | undefined;
+    const triggerBase = `manual:${evidenceInfo.evidenceDigest}:${ledger.digest}`;
+    const triggerPrefix = `${triggerBase}:retry:`;
+    const duplicate = this.database.db
+      .prepare(
+        `SELECT id FROM board_reviews
+         WHERE project_id = ? AND (trigger_key = ? OR trigger_key LIKE ?)
+           AND status IN ('queued','running','ready','decided')
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(projectId, triggerBase, `${triggerPrefix}%`) as { id: string } | undefined;
     if (duplicate) return { review: this.getReview(projectId, duplicate.id), noChange: false, reason: null, state: this.getState(projectId) };
+    const attempts = this.database.db
+      .prepare("SELECT COUNT(*) AS count FROM board_reviews WHERE project_id = ? AND (trigger_key = ? OR trigger_key LIKE ?)")
+      .get(projectId, triggerBase, `${triggerPrefix}%`) as { count: number };
+    const triggerKey = Number(attempts.count) === 0 ? triggerBase : `${triggerPrefix}${Number(attempts.count)}`;
     const review = this.createReview(projectId, "manual_on_demand", triggerKey, evidenceInfo.evidenceDigest, ledger.digest);
     return { review, noChange: false, reason: null, state: this.getState(projectId) };
   }
@@ -1124,7 +1168,9 @@ export class BoardService {
         this.database.db.prepare("UPDATE agent_trigger_events SET status = 'filtered', processed_at = ? WHERE id = ?").run(nowIso(), event.id);
         continue;
       }
-      const exists = this.database.db.prepare("SELECT id FROM board_reviews WHERE project_id = ? AND trigger_key = ?").get(projectId, event.trigger_key);
+      const exists = this.database.db
+        .prepare("SELECT id FROM board_reviews WHERE project_id = ? AND trigger_key = ? AND status IN ('queued','running','ready','decided')")
+        .get(projectId, event.trigger_key);
       if (!exists) {
         const project = this.graph.getProject(projectId);
         const now = nowIso();

@@ -380,3 +380,56 @@ test("Agent runtime marks orphaned running turns interrupted on restart and neve
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Board marks orphaned running reviews failed on restart and requires a Mandate before manual review", async () => {
+  const { root, runtime, projectId } = setup();
+  const now = new Date().toISOString();
+  runtime.database.db
+    .prepare(
+      `INSERT INTO board_reviews(
+         id,project_id,trigger_type,trigger_key,as_of_revision,evidence_digest,resource_digest,
+         mandate_version,thesis_version,status,created_at,started_at,updated_at
+       ) VALUES (?,?,?,?,?,?,?,?,?,'running',?,?,?)`
+    )
+    .run("review_orphaned_test", projectId, "manual_on_demand", "orphan-key", 1, "old-evidence", "old-resource", null, null, now, now, now);
+  runtime.database.close();
+
+  const restarted = createFoundry(root, { seed: false });
+  try {
+    const review = restarted.board.getState(projectId).reviews.find((item) => item.id === "review_orphaned_test");
+    assert.equal(review?.status, "failed");
+    assert.match(review?.error ?? "", /服务重启时被中断/);
+    const manual = await restarted.board.requestManualReview(projectId);
+    assert.equal(manual.noChange, true);
+    assert.equal(manual.review, null);
+    assert.match(manual.reason ?? "", /投资授权书/);
+  } finally {
+    restarted.database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("A failed Board review does not poison retry deduplication after a Mandate exists", async () => {
+  const { root, runtime, projectId } = setup();
+  try {
+    saveBaseMandate(runtime, projectId);
+    await runtime.research.run(projectId, { idea: "单机动作原型", query: "action roguelike" });
+    await runtime.board.whenIdle();
+    runtime.board.addLedgerEntry(projectId, { kind: "actual_cash", amountCents: 100, note: "重试测试" });
+    const first = await runtime.board.requestManualReview(projectId);
+    assert.equal(first.noChange, false);
+    assert.ok(first.review);
+    await runtime.board.whenIdle();
+    runtime.database.db
+      .prepare("UPDATE board_reviews SET status = 'failed', error = ?, completed_at = ?, updated_at = ? WHERE id = ?")
+      .run("模拟上次模型调用失败", new Date().toISOString(), new Date().toISOString(), first.review!.id);
+    const retry = await runtime.board.requestManualReview(projectId);
+    assert.equal(retry.noChange, false);
+    assert.ok(retry.review);
+    assert.notEqual(retry.review!.id, first.review!.id);
+    await runtime.board.whenIdle();
+    assert.equal(runtime.board.getState(projectId).reviews.filter((item) => item.status === "ready").length, 2);
+  } finally {
+    await close(root, runtime);
+  }
+});
