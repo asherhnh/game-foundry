@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -58,6 +58,13 @@ test("Codex runtime reuses current provider config, auth and provider env withou
     writeFileSync(path.join(home, "auth.json"), "{\"fixture\":true}", "utf8");
     writeFileSync(path.join(home, "models.json"), "{}", "utf8");
     writeFileSync(path.join(home, "fast.config.toml"), "model = \"fast\"\n", "utf8");
+    const skillDir = path.join(home, "skills", "demo-game-skill");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: demo-game-skill\ndescription: demo\n---\n", "utf8");
+    const systemSkillDir = path.join(home, "skills", ".system", "system-skill");
+    mkdirSync(systemSkillDir, { recursive: true });
+    writeFileSync(path.join(systemSkillDir, "SKILL.md"), "---\nname: system-skill\ndescription: system\n---\n", "utf8");
+    mkdirSync(path.join(home, "skills", "not-a-skill"), { recursive: true });
 
     const summary = inspectCodexConfig({ CODEX_HOME: home }, home);
     assert.equal(summary.model, "deepseek-flash");
@@ -80,12 +87,16 @@ test("Codex runtime reuses current provider config, auth and provider env withou
       assert.equal(existsSync(path.join(runtime.home, "auth.json")), true);
       assert.equal(existsSync(path.join(runtime.home, "models.json")), true);
       assert.equal(existsSync(path.join(runtime.home, "fast.config.toml")), true);
+      assert.equal(runtime.linkedSkillGroups, 2);
+      assert.match(readFileSync(path.join(runtime.home, "skills", "demo-game-skill", "SKILL.md"), "utf8"), /demo-game-skill/);
+      assert.equal(existsSync(path.join(runtime.home, "skills", "not-a-skill")), false);
       assert.deepEqual(allowedProviderEnv(runtime.envKeyNames, env), {
         DEEPSEEK_API_KEY: "secret-value"
       });
     } finally {
       rmSync(runtime.home, { recursive: true, force: true });
     }
+    assert.equal(existsSync(path.join(skillDir, "SKILL.md")), true, "removing the isolated runtime must never delete the source skill");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

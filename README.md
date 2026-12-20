@@ -325,13 +325,14 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 | 本地确定性 | 无需网络或密钥 | 离线验收完整流程，结果可重复 |
 | OpenAI 兼容 API | Base URL、模型、API Key | OpenAI 或兼容 `/chat/completions` 的服务 |
 | DeepSeek 直连 | `DEEPSEEK_API_KEY` 或页面密钥、Base URL、模型 | 直接调用 `/chat/completions`，不经 CLI 插件/MCP 冷启动；当前默认 `deepseek-flash` |
-| 本地 Codex CLI | 自动探测 `codex`；模型可留空沿用本机配置 | 只读复用当前 `CODEX_HOME` 的 Provider、模型、Profile、认证与 `config.toml`；单次 exec 剥离插件、MCP、桌面市场和通知进程；缺认证时卡片只读显示状态 |
+| 本地 Codex CLI | 自动探测 `codex`；模型可留空沿用本机配置 | 只读复用当前 `CODEX_HOME` 的 Provider、模型、Profile、认证与 `config.toml`；只读挂载本机 `.codex/skills`（含系统 Skills）并继续发现 `.agents/skills`；单次 exec 剥离插件、MCP、桌面市场和通知进程；缺认证时卡片只读显示状态 |
 | 本地 Claude Code | 自动探测 `claude`；模型可留空沿用本机配置 | 只读复用本机 `settings.json`／`.claude.json` 的 Provider、模型、认证与配置；使用 `--safe-mode --strict-mcp-config --tools "" --no-session-persistence`，不写平台会话 |
 
 - 环境设置会区分“未安装 / 已安装未认证 / 已接入”，只读显示探测路径、版本、配置文件、Provider、模型、认证来源与推理等级；要改这些参数就改本机 CLI 配置后重新保存。
 - API Key 只保存在本机工作台数据库，前端只看到是否已配置和末四位；清除后不写入项目源码、Worker 或发布适配器。
 - 模型只生成受 Schema 校验的 `DesignPatch`，不能绕过 CAS、硬规则、证据或人工决策。
 - 默认模型调用超时 5 分钟；可用 `FOUNDRY_AI_TIMEOUT_MS` 覆盖。
+- Skills 与插件市场分开：禁用插件同步不会禁用 Skills。Codex 临时 Home 会以只读目录链接暴露本机 Skills，调用结束只删除临时链接，不改动源 Skill 文件；已实测同一次调用能看到 `open-game-skills`、`game-planning`、`godot`、`lark-doc`。OpenAI 兼容／DeepSeek 直连 API 不具备本地文件系统读取权限，不会自动读取本机 Skills；需要 Skill 时选本地 Codex CLI。
 - 所有模型通道的默认思考/推理等级统一为 `max`：OpenAI 兼容与 DeepSeek 发送 `reasoning_effort: "max"`，Codex 调用传 `-c model_reasoning_effort="max"`，Claude Code 传 `--effort max`。需要调试时才用 `FOUNDRY_REASONING_EFFORT` 显式覆盖。
 - 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 仍可作为首次启动前的默认值。
 - 当前验收：本机 DeepSeek 直连已真实返回合法机制提案；本地 Codex CLI 已实测复用本机配置调用自选 Provider（DeepSeek）；Claude Code 完成配置读取与调用适配（本机尚未登录认证）；OpenAI 兼容路径通过本地模拟服务验证。
@@ -485,13 +486,14 @@ Open **Environment Settings** in the left rail. Changes take effect for the next
 | Local deterministic | None | Offline, repeatable process verification |
 | OpenAI-compatible API | Base URL, model, API key | OpenAI or any compatible `/chat/completions` endpoint |
 | DeepSeek direct | `DEEPSEEK_API_KEY` or page key, base URL, model | Calls `/chat/completions` directly, avoiding CLI plugin/MCP cold-start; defaults to `deepseek-flash` |
-| Local Codex CLI | Auto-detected `codex`; leave model empty to reuse local config | Read-only reuse of the current `CODEX_HOME` provider, model, profiles, auth and `config.toml`; one-shot exec strips plugins, MCP, desktop marketplaces and notify hooks; missing auth is shown read-only on the card |
+| Local Codex CLI | Auto-detected `codex`; leave model empty to reuse local config | Read-only reuse of the current `CODEX_HOME` provider, model, profiles, auth and `config.toml`; read-only mount of local `.codex/skills` (including system skills) while `.agents/skills` remains discoverable; one-shot exec strips plugins, MCP, desktop marketplaces and notify hooks; missing auth is shown read-only on the card |
 | Local Claude Code | Auto-detected `claude`; leave model empty to reuse local config | Read-only reuse of local `settings.json` / `.claude.json` provider, model, auth and settings; runs with `--safe-mode --strict-mcp-config --tools "" --no-session-persistence` |
 
 - The UI separates **not installed / installed but not authenticated / connected**, and shows the detected path, version, config file, provider, model, auth source and reasoning effort as read-only values. To change them, edit the local CLI config and save again.
 - The API key stays in the local workbench database. The browser sees only `hasApiKey` and the last four characters; the key is never sent to project code, Workers or release adapters.
 - Model output is still only a schema-validated `DesignPatch`; it cannot bypass CAS, hard rules, evidence or human decisions.
 - Default model timeout is 5 minutes; override with `FOUNDRY_AI_TIMEOUT_MS`.
+- Skills are separate from plugin marketplaces: disabling plugin sync does not disable Skills. The temporary Codex home exposes local Skills through read-only directory links and removes only the temporary links after the call. A real probe confirmed that one invocation sees `open-game-skills`, `game-planning`, `godot` and `lark-doc`. Direct OpenAI-compatible/DeepSeek HTTP providers have no local filesystem access and do not load local Skills automatically; use local Codex CLI when Skills are required.
 - Every model channel defaults to `max` thinking/reasoning: OpenAI-compatible and DeepSeek send `reasoning_effort: "max"`, Codex is invoked with `-c model_reasoning_effort="max"`, and Claude Code receives `--effort max`. Use `FOUNDRY_REASONING_EFFORT` only for an explicit temporary override.
 - `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL` remain available as first-run defaults.
 - Verified here: the DeepSeek direct path returned a valid real proposal; local Codex CLI reused the local provider configuration and actually called a self-selected provider (DeepSeek); Claude Code config inspection and invocation are implemented but this machine is not logged in; the OpenAI-compatible path passed against a local mock endpoint.

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -139,6 +139,43 @@ export function codexReasoningEffort(): string {
   return process.env.FOUNDRY_REASONING_EFFORT?.trim() || "max";
 }
 
+function containsSkillManifest(directory: string, depth = 0): boolean {
+  if (existsSync(path.join(directory, "SKILL.md"))) return true;
+  if (depth >= 2) return false;
+  try {
+    return readdirSync(directory, { withFileTypes: true }).some(
+      (entry) => entry.isDirectory() && containsSkillManifest(path.join(directory, entry.name), depth + 1)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Expose the user's local Skills to the isolated Codex home without granting
+ * writes. Directory junctions/copies are removed with the temporary home.
+ */
+export function attachLocalCodexSkills(home: string, sourceHome: string): number {
+  const sourceRoot = path.join(sourceHome, "skills");
+  if (!existsSync(sourceRoot)) return 0;
+  const targetRoot = path.join(home, "skills");
+  mkdirSync(targetRoot, { recursive: true });
+  let linked = 0;
+  for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const source = path.join(sourceRoot, entry.name);
+    if (!containsSkillManifest(source)) continue;
+    const target = path.join(targetRoot, entry.name);
+    try {
+      symlinkSync(source, target, process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      cpSync(source, target, { recursive: true, dereference: true });
+    }
+    linked += 1;
+  }
+  return linked;
+}
+
 export function prepareCodexRuntime(
   modelOverride = "",
   options: { env?: NodeJS.ProcessEnv; homeOverride?: string } = {}
@@ -148,6 +185,7 @@ export function prepareCodexRuntime(
   env: NodeJS.ProcessEnv;
   envKeyNames: string[];
   summary: CodexConfigSummary;
+  linkedSkillGroups: number;
 } {
   const env = options.env ?? process.env;
   const summary = inspectCodexConfig(env, options.homeOverride);
@@ -168,12 +206,14 @@ export function prepareCodexRuntime(
       copyFileSync(path.join(summary.homeDir, entry.name), path.join(home, entry.name));
     }
   }
+  const linkedSkillGroups = attachLocalCodexSkills(home, summary.homeDir);
   return {
     home,
     model: modelOverride.trim(),
     env: { ...env, CODEX_HOME: home },
     envKeyNames: summary.envKeyNames,
-    summary
+    summary,
+    linkedSkillGroups
   };
 }
 
