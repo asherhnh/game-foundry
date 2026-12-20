@@ -269,7 +269,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 97 项自动测试
+pnpm test                 # 当前 99 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -305,7 +305,7 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面与常设 Board 闭环，并由 97 项自动测试与 15 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面与常设 Board 闭环，并由 99 项自动测试与 15 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -551,7 +551,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 97 passing tests. Fifteen isolated browser smokes cover the full Board loop (Mandate → research → automatic memo → override decision → G0 draft and human approval → automatic post-G1 review → context inspector → global drawer), project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, unified Agent Director and the four-projection impact map, thread persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 99 passing tests. Fifteen isolated browser smokes cover the full Board loop (Mandate → research → automatic memo → override decision → G0 draft and human approval → automatic post-G1 review → context inspector → global drawer), project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, unified Agent Director and the four-projection impact map, thread persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 

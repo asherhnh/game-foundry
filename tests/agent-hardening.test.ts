@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createFoundry, FoundryRuntime } from "../src/core/foundry.js";
 import type { ResearchConnector } from "../src/core/research.js";
+import { isCompleteJsonResult, runChild } from "../src/agent/director.js";
 
 const fakeConnector: ResearchConnector = {
   async searchComparables() {
@@ -319,5 +320,63 @@ test("Board filters 20 no-change events with zero model calls and triggers at ex
     assert.ok(state.ledger?.alerts.some((alert) => alert.includes("20%")));
   } finally {
     await close(root, runtime);
+  }
+});
+
+test("Codex JSON output completion does not wait for lingering plugin sidecars", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "foundry-codex-early-"));
+  const outputFile = path.join(root, "last-message.txt");
+  try {
+    const startedAt = Date.now();
+    const result = await runChild(
+      {
+        executable: process.execPath,
+        args: [
+          "-e",
+          "require('node:fs').writeFileSync(process.argv[1], JSON.stringify({reply:'ok'})); setTimeout(()=>{}, 30000);",
+          outputFile
+        ]
+      },
+      {
+        cwd: root,
+        input: "",
+        timeout: 10_000,
+        earlyCompletionFile: outputFile,
+        earlyCompletionValidator: isCompleteJsonResult
+      }
+    );
+    assert.equal(result.status, 0);
+    assert.equal(result.timedOut, false);
+    assert.equal(JSON.parse(result.stdout).reply, "ok");
+    assert.ok(Date.now() - startedAt < 3_000, "valid last-message output should complete without waiting for process exit");
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("Agent runtime marks orphaned running turns interrupted on restart and never replays them", () => {
+  const { root, runtime, projectId } = setup();
+  const thread = runtime.agents.createThread(projectId, { title: "重启恢复", kind: "board", lastRoom: "board" });
+  const runId = "run_orphaned_test";
+  const now = new Date().toISOString();
+  runtime.database.db
+    .prepare(
+      `INSERT INTO agent_turn_runs(id,project_id,thread_id,client_message_id,role,room,mode,status,phase,request_json,created_at,started_at)
+       VALUES (?,?,?,?,?,?,?,'running','model',?,?,?)`
+    )
+    .run(runId, projectId, thread.id, "orphan-message", "board_agent", "board", "board", JSON.stringify({ message: "等待中的消息", room: "board", role: "board_agent", anchors: [] }), now, now);
+  runtime.database.close();
+
+  const restarted = createFoundry(root, { seed: false });
+  try {
+    const recovered = restarted.agents.getRun(projectId, runId);
+    assert.equal(recovered.status, "interrupted");
+    assert.match(recovered.error ?? "", /重启时被中断/);
+    const messages = restarted.agents.getThread(projectId, thread.id).messages;
+    assert.ok(messages.some((message) => message.metadata?.kind === "agent_error" && message.metadata?.interrupted === true));
+    assert.equal(messages.filter((message) => message.id === "orphan-message").length, 0);
+  } finally {
+    restarted.database.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

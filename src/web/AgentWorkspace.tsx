@@ -460,13 +460,15 @@ export function AgentWorkspace({ projectId, room, role, api, provider: providerP
       const { run } = await api<{ run: AgentRun }>(`/api/agent/runs/${encodeURIComponent(runId)}?projectId=${encodeURIComponent(projectId)}`);
       if (!mountedRef.current) return;
       setPhase(run.phase);
-      if (run.status === "completed" || run.status === "failed") {
+      if (run.status === "completed" || run.status === "failed" || run.status === "interrupted") {
         await reloadThread();
         await reloadActions();
         await onChange?.();
         setBusy(false);
         setPhase(null);
-        if (run.status === "failed") setError(run.error ?? run.result?.error ?? "Agent 调用失败，可显式重试。");
+        if (run.status === "failed" || run.status === "interrupted") {
+          setError(run.error ?? run.result?.error ?? "Agent 调用失败，可显式重试。");
+        }
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 350));

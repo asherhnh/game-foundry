@@ -212,7 +212,9 @@ export class AgentRuntime {
     private readonly board: BoardService,
     private readonly contextService: AgentContextService,
     private readonly modelClient: AgentModelClient
-  ) {}
+  ) {
+    this.recoverRuns();
+  }
 
   providerInfo(): { kind: string; model: string; effort: string } {
     return this.modelClient.providerInfo();
@@ -327,6 +329,43 @@ export class AgentRuntime {
         for (const done of resolvers) done();
       }
     });
+  }
+
+  private recoverRuns(): void {
+    const now = nowIso();
+    const running = this.database.db
+      .prepare("SELECT * FROM agent_turn_runs WHERE status = 'running' ORDER BY created_at ASC")
+      .all() as RunRow[];
+    for (const row of running) {
+      this.database.transaction(() => {
+        const updated = this.database.db
+          .prepare("UPDATE agent_turn_runs SET status = 'interrupted', phase = 'interrupted', error = ?, completed_at = ? WHERE id = ? AND status = 'running'")
+          .run("Agent 调用在服务重启时被中断；用户消息已保留，可显式重试，不会自动重复调用。", now, row.id);
+        if (Number(updated.changes) === 0) return;
+        try {
+          this.conversations.appendMessage(row.project_id, row.thread_id, {
+            role: "system",
+            content: "Agent 调用在服务重启时被中断；用户消息已保留，可显式重试，不会自动重复调用或扣费。",
+            metadata: { kind: "agent_error", runId: row.id, retryable: true, interrupted: true }
+          });
+        } catch {
+          // The run state is still safely marked interrupted if its old thread was removed.
+        }
+        this.graph.appendAudit(
+          row.project_id,
+          this.graph.getProject(row.project_id).revision,
+          "Agent Runtime",
+          "agent.turn.interrupted",
+          row.id,
+          { phase: row.phase },
+          now
+        );
+      });
+    }
+    const queued = this.database.db
+      .prepare("SELECT id FROM agent_turn_runs WHERE status = 'queued' ORDER BY created_at ASC")
+      .all() as Array<{ id: string }>;
+    for (const row of queued) this.scheduleRun(row.id);
   }
 
   async whenIdle(): Promise<void> {

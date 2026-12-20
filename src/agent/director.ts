@@ -120,9 +120,31 @@ export function killChildTree(child: ChildProcess): void {
   }
 }
 
+export function isCompleteJsonResult(content: string): boolean {
+  const trimmed = content
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 export function runChild(
   invocation: { executable: string; args: string[]; windowsVerbatimArguments?: boolean },
-  options: { cwd: string; input: string; timeout: number; env?: NodeJS.ProcessEnv }
+  options: {
+    cwd: string;
+    input: string;
+    timeout: number;
+    env?: NodeJS.ProcessEnv;
+    earlyCompletionFile?: string;
+    earlyCompletionValidator?: (content: string) => boolean;
+  }
 ): Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; spawnError: string | null }> {
   return new Promise((resolve) => {
     const child = spawn(invocation.executable, invocation.args, {
@@ -135,6 +157,19 @@ export function runChild(
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    let earlyWatcher: NodeJS.Timeout | null = null;
+    let earlyFallback: NodeJS.Timeout | null = null;
+    let earlyStdout: string | null = null;
+    const finish = (result: { status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; spawnError: string | null }) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (earlyWatcher) clearInterval(earlyWatcher);
+      if (earlyFallback) clearTimeout(earlyFallback);
+      resolve(result);
+    };
     const append = (current: string, chunk: Buffer) => (current + chunk.toString("utf8")).slice(-10 * 1024 * 1024);
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout = append(stdout, chunk);
@@ -142,17 +177,42 @@ export function runChild(
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr = append(stderr, chunk);
     });
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
       killChildTree(child);
     }, options.timeout);
+    if (options.earlyCompletionFile) {
+      earlyWatcher = setInterval(() => {
+        try {
+          const content = readFileSync(options.earlyCompletionFile!, "utf8");
+          if (!content.trim()) return;
+          if (options.earlyCompletionValidator && !options.earlyCompletionValidator(content)) return;
+          if (earlyWatcher) clearInterval(earlyWatcher);
+          earlyWatcher = null;
+          earlyStdout = content;
+          killChildTree(child);
+          earlyFallback = setTimeout(() => {
+            finish({ status: 0, signal: null, stdout: content, stderr, timedOut: false, spawnError: null });
+          }, 2_000);
+          earlyFallback.unref?.();
+        } catch {
+          // The output file may not exist yet or may still be mid-write.
+        }
+      }, 150);
+      earlyWatcher.unref?.();
+    }
     child.once("error", (error) => {
-      clearTimeout(timer);
-      resolve({ status: null, signal: null, stdout, stderr, timedOut, spawnError: error.message });
+      finish({ status: null, signal: null, stdout, stderr, timedOut, spawnError: error.message });
     });
     child.once("close", (status, signal) => {
-      clearTimeout(timer);
-      resolve({ status, signal, stdout, stderr, timedOut, spawnError: null });
+      finish({
+        status: earlyStdout !== null ? 0 : status,
+        signal,
+        stdout: earlyStdout ?? stdout,
+        stderr,
+        timedOut,
+        spawnError: null
+      });
     });
     child.stdin?.end(options.input);
   });
@@ -426,6 +486,8 @@ export class LocalCliDirectorGateway implements DirectorGateway {
         "exec",
         "--skip-git-repo-check",
         "--ephemeral",
+        "--disable",
+        "plugins",
         "-c",
         `model_reasoning_effort="${codexReasoningEffort()}"`,
         "--sandbox",
@@ -439,7 +501,14 @@ export class LocalCliDirectorGateway implements DirectorGateway {
       args.push("-");
       try {
         const invocation = commandInvocation(resolvedCommand, args);
-        const result = await runChild(invocation, { cwd: workdir, input: prompt, timeout, env: runtime.env });
+        const result = await runChild(invocation, {
+          cwd: workdir,
+          input: prompt,
+          timeout,
+          env: runtime.env,
+          earlyCompletionFile: outputFile,
+          earlyCompletionValidator: isCompleteJsonResult
+        });
         if (result.spawnError) throw new Error(`Codex CLI 无法运行：${result.spawnError}`);
         if (result.timedOut) {
           throw new Error(`Codex CLI 在 ${timeout}ms 内未返回；已终止进程树。请检查模型 Provider 网络或调低推理强度。`);

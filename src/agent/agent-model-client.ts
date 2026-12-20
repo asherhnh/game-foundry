@@ -4,7 +4,7 @@ import path from "node:path";
 import { AISettingsService } from "./ai-settings.js";
 import { claudeExecArgs, claudeRuntimeEnv } from "./claude-config.js";
 import { codexReasoningEffort, prepareCodexRuntime } from "./codex-config.js";
-import { runChild } from "./director.js";
+import { isCompleteJsonResult, runChild } from "./director.js";
 import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
 import type { AgentContextPack, AgentRole } from "../core/agent-context.js";
 import type { BoardMemo, BoardOption, BoardRecommendation, ApprovedTranche, InvestmentThesisContent } from "../core/board.js";
@@ -373,12 +373,19 @@ export class AgentModelClient {
         const tempDir = mkdtempSync(path.join(os.tmpdir(), "foundry-agent-output-"));
         const outputFile = path.join(tempDir, "last-message.txt");
         const runtime = prepareCodexRuntime(model);
-        const args = ["exec", "--skip-git-repo-check", "--ephemeral", "-c", `model_reasoning_effort="${codexReasoningEffort()}"`, "--sandbox", "read-only", "--color", "never", "--output-last-message", outputFile];
+        const args = ["exec", "--skip-git-repo-check", "--ephemeral", "--disable", "plugins", "-c", `model_reasoning_effort="${codexReasoningEffort()}"`, "--sandbox", "read-only", "--color", "never", "--output-last-message", outputFile];
         if (runtime.model) args.push("--model", runtime.model);
         args.push("-");
         try {
           const invocation = commandInvocation(resolved, args);
-          const result = await runChild(invocation, { cwd: emptyCwd, input: prompt, timeout, env: runtime.env });
+          const result = await runChild(invocation, {
+            cwd: emptyCwd,
+            input: prompt,
+            timeout,
+            env: runtime.env,
+            earlyCompletionFile: outputFile,
+            earlyCompletionValidator: isCompleteJsonResult
+          });
           if (result.spawnError) throw new Error(`Codex CLI 无法运行：${result.spawnError}`);
           if (result.timedOut) throw new Error(`Codex CLI 在 ${timeout}ms 内未返回。`);
           if (result.status !== 0) throw new Error(`Codex CLI 失败（${result.status}）：${`${result.stderr}${result.stdout}`.slice(-1200)}`);
