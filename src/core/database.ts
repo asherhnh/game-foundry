@@ -6,6 +6,7 @@ export class FoundryDatabase {
   readonly db: DatabaseSync;
   readonly filePath: string;
   private transactionDepth = 0;
+  private closed = false;
 
   constructor(filePath: string) {
     this.filePath = filePath;
@@ -19,7 +20,13 @@ export class FoundryDatabase {
     this.migrate();
   }
 
+  get isOpen(): boolean {
+    return !this.closed;
+  }
+
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 
@@ -709,6 +716,168 @@ export class FoundryDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_tournament_trials_plan ON tournament_trials(tournament_id, round_index, order_index);
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_turn_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        client_message_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        room TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'project',
+        status TEXT NOT NULL,
+        phase TEXT NOT NULL DEFAULT 'queued',
+        request_json TEXT NOT NULL DEFAULT '{}',
+        context_digest TEXT,
+        context_summary_json TEXT NOT NULL DEFAULT '{}',
+        result_json TEXT,
+        usage_json TEXT NOT NULL DEFAULT '{}',
+        provider TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        UNIQUE(thread_id, client_message_id),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_turn_runs_project ON agent_turn_runs(project_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_agent_turn_runs_status ON agent_turn_runs(status, created_at);
+
+      CREATE TABLE IF NOT EXISTS agent_actions (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        thread_id TEXT,
+        run_id TEXT,
+        tool_id TEXT NOT NULL,
+        risk_tier TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        args_json TEXT NOT NULL DEFAULT '{}',
+        args_digest TEXT NOT NULL,
+        context_digest TEXT,
+        base_revision INTEGER,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        error TEXT,
+        idempotency_key TEXT,
+        expires_at TEXT,
+        created_at TEXT NOT NULL,
+        confirmed_at TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_actions_project ON agent_actions(project_id, status, created_at);
+
+      CREATE TABLE IF NOT EXISTS agent_trigger_events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        trigger_type TEXT NOT NULL,
+        trigger_key TEXT NOT NULL,
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        evidence_digest TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        processed_at TEXT,
+        UNIQUE(project_id, trigger_key),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_triggers_status ON agent_trigger_events(status, created_at);
+
+      CREATE TABLE IF NOT EXISTS investment_mandates (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        objective TEXT NOT NULL DEFAULT '',
+        success_definition TEXT NOT NULL DEFAULT '',
+        deadline TEXT,
+        weekly_hours REAL,
+        total_hours REAL,
+        cash_budget_cents INTEGER,
+        ai_budget_cents INTEGER,
+        currency TEXT NOT NULL DEFAULT 'CNY',
+        risk_tolerance TEXT NOT NULL DEFAULT '',
+        max_loss_cents INTEGER,
+        red_lines_json TEXT NOT NULL DEFAULT '[]',
+        financial_privacy INTEGER NOT NULL DEFAULT 1,
+        approved_by TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(project_id, version),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS resource_ledger_entries (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        mandate_version INTEGER,
+        kind TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT '',
+        amount_cents INTEGER,
+        hours REAL,
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL,
+        source_ref TEXT,
+        occurred_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_resource_ledger_source
+        ON resource_ledger_entries(source, source_ref) WHERE source_ref IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS investment_theses (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        content_json TEXT NOT NULL DEFAULT '{}',
+        approved_tranche_json TEXT NOT NULL DEFAULT '{}',
+        source_review_id TEXT,
+        approved_by TEXT,
+        approved_at TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(project_id, version),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS board_reviews (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        trigger_type TEXT NOT NULL,
+        trigger_key TEXT NOT NULL,
+        as_of_revision INTEGER NOT NULL DEFAULT 0,
+        evidence_digest TEXT NOT NULL DEFAULT '',
+        resource_digest TEXT NOT NULL DEFAULT '',
+        mandate_version INTEGER,
+        thesis_version INTEGER,
+        status TEXT NOT NULL,
+        memo_json TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        completed_at TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE(project_id, trigger_key),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_board_reviews_project ON board_reviews(project_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS board_decisions (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        review_id TEXT NOT NULL,
+        option_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        approved_tranche_json TEXT NOT NULL DEFAULT '{}',
+        conditions TEXT NOT NULL DEFAULT '',
+        override_reason TEXT NOT NULL DEFAULT '',
+        board_reservation TEXT NOT NULL DEFAULT '',
+        decided_by TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+    `);
+    this.ensureColumn("conversations", "kind", "TEXT NOT NULL DEFAULT 'director'");
+    this.ensureColumn("conversations", "last_room", "TEXT NOT NULL DEFAULT 'studio'");
+    this.ensureColumn("conversations", "pinned_refs_json", "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("scenarios", "baseline_json", "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn("projects", "description", "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "is_sample", "INTEGER NOT NULL DEFAULT 0");

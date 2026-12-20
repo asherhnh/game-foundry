@@ -549,6 +549,8 @@ function analyzeComparables(
 }
 
 export class ResearchService {
+  private briefReadyListener?: (projectId: string, briefId: string) => void;
+
   constructor(
     private readonly database: FoundryDatabase,
     private readonly graph: GraphService,
@@ -758,7 +760,17 @@ export class ResearchService {
         createdAt
       );
     });
-    return this.stateFor(projectId);
+    const result = this.stateFor(projectId);
+    try {
+      this.briefReadyListener?.(projectId, id);
+    } catch {
+      // Board triggers are best-effort and must never break research completion.
+    }
+    return result;
+  }
+
+  setBriefReadyListener(listener: (projectId: string, briefId: string) => void): void {
+    this.briefReadyListener = listener;
   }
 
   decide(projectId: string, briefId: string, decision: ResearchDecision, note = ""): ResearchState {

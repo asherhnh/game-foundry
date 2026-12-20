@@ -26,6 +26,9 @@ export type ConversationSummary = {
   summary: string;
   memory: Record<string, unknown>;
   provider: string;
+  kind: "director" | "agent" | "board";
+  lastRoom: string;
+  pinnedRefs: Array<{ type: string; id: string }>;
   messageCount: number;
   lastMessage: string;
   createdAt: string;
@@ -55,6 +58,9 @@ type ConversationRow = {
   summary: string;
   memory_json: string;
   provider: string;
+  kind?: string;
+  last_room?: string;
+  pinned_refs_json?: string;
   created_at: string;
   updated_at: string;
   message_count?: number;
@@ -109,6 +115,9 @@ export class ConversationService {
       summary: row.summary,
       memory: parseJson<Record<string, unknown>>(row.memory_json, {}),
       provider: row.provider,
+      kind: row.kind === "board" ? "board" : row.kind === "agent" ? "agent" : "director",
+      lastRoom: row.last_room || "studio",
+      pinnedRefs: parseJson<Array<{ type: string; id: string }>>(row.pinned_refs_json, []),
       messageCount: Number(row.message_count ?? 0),
       lastMessage: row.last_message ?? "",
       createdAt: row.created_at,
@@ -150,7 +159,7 @@ export class ConversationService {
     return rows.map((row) => this.mapConversation(row));
   }
 
-  create(projectId: string, input: { title?: string; id?: string } = {}): ConversationRecord {
+  create(projectId: string, input: { title?: string; id?: string; kind?: "director" | "agent" | "board"; lastRoom?: string } = {}): ConversationRecord {
     const workspacePath = this.workspaceFor(projectId);
     const timestamp = nowIso();
     const id =
@@ -171,10 +180,10 @@ export class ConversationService {
     const title = input.title?.trim().slice(0, 120) || "新会话";
     this.database.db
       .prepare(
-        `INSERT INTO conversations(id,project_id,workspace_path,title,status,summary,memory_json,provider,created_at,updated_at)
-         VALUES (?,?,?,?, 'active', '', '{}', '', ?, ?)`
+        `INSERT INTO conversations(id,project_id,workspace_path,title,status,summary,memory_json,provider,kind,last_room,created_at,updated_at)
+         VALUES (?,?,?,?, 'active', '', '{}', '', ?, ?, ?, ?)`
       )
-      .run(id, projectId, workspacePath, title, timestamp, timestamp);
+      .run(id, projectId, workspacePath, title, input.kind ?? "agent", input.lastRoom ?? "studio", timestamp, timestamp);
     this.syncWorkspaceMemory(projectId);
     return this.get(projectId, id);
   }

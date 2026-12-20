@@ -164,8 +164,8 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "提案隔离检查" }).waitFor();
   await page.locator(".nav-item").filter({ hasText: "Director Studio" }).click();
-  await page.locator(".prompt-box textarea").fill("把节拍变得更难");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByLabel("Agent 消息").fill("把节拍变得更难");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page.getByRole("heading", { name: "收紧节拍窗口与周期" }).waitFor();
   await page.getByRole("button", { name: "打开项目中心" }).click();
   await page.locator(".project-card").filter({ hasText: "提案隔离检查" }).getByRole("button", { name: "归档" }).click();
@@ -187,8 +187,8 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "窄屏操作检查" }).waitFor();
   await page.locator(".nav-item").filter({ hasText: "Director Studio" }).click();
-  await page.locator(".prompt-box textarea").fill("把节拍变得更难");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByLabel("Agent 消息").fill("把节拍变得更难");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page.getByRole("heading", { name: "收紧节拍窗口与周期" }).waitFor();
   const inspectorBox = await page.locator(".inspector").boundingBox();
   if (!inspectorBox || inspectorBox.width < 250 || inspectorBox.height < 100) {

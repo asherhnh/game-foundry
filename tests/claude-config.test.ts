@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   allowedClaudeProviderEnv,
   claudeExecArgs,
+  claudeRuntimeEnv,
   inspectClaudeConfig
 } from "../src/agent/claude-config.js";
 
@@ -62,4 +63,12 @@ test("Claude worker environment only exposes provider-related variables", () => 
   assert.equal(env.ANTHROPIC_API_KEY, "provider-key");
   assert.equal(env.ANTHROPIC_BASE_URL, "https://provider.example");
   assert.equal(env.UNRELATED_SECRET, undefined);
+  const runtimeEnv = claudeRuntimeEnv({
+    ANTHROPIC_API_KEY: "provider-key",
+    PATH: "C:\\Tools",
+    UNRELATED_SECRET: "do-not-pass"
+  });
+  assert.equal(runtimeEnv.ANTHROPIC_API_KEY, "provider-key");
+  assert.equal(runtimeEnv.PATH, "C:\\Tools");
+  assert.equal(runtimeEnv.UNRELATED_SECRET, undefined);
 });

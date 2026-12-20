@@ -113,6 +113,9 @@ try {
     });
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await page.locator(".nav-item").filter({ hasText: "Board Room" }).click();
+  await page.getByRole("heading", { name: "Board Room" }).waitFor();
+  await page.getByRole("button", { name: "调研证据", exact: true }).click();
   await page.getByRole("heading", { name: "Research Room" }).waitFor();
   const initial = await inspectLayout();
   if (initial.minimumFont < 12) throw new Error(`Research Room text is too small: ${initial.minimumFont}px`);
@@ -129,7 +132,8 @@ try {
 
   await page.getByRole("button", { name: /带反证推进到 G0/ }).click();
   await page.locator(".nav-item.active").filter({ hasText: "Director Studio" }).waitFor();
-  await page.locator(".nav-item").filter({ hasText: "Research Room" }).click();
+  await page.locator(".nav-item").filter({ hasText: "Board Room" }).click();
+  await page.getByRole("button", { name: "调研证据", exact: true }).click();
   await page.getByRole("button", { name: /确认当前宪章并放行 G0/ }).click();
   await page.locator(".nav-item.active").filter({ hasText: "Director Studio" }).waitFor();
 
@@ -143,7 +147,8 @@ try {
 
   await page.setViewportSize({ width: 1100, height: 820 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.locator(".nav-item").filter({ hasText: "Research Room" }).click();
+  await page.locator(".nav-item").filter({ hasText: "Board Room" }).click();
+  await page.getByRole("button", { name: "调研证据", exact: true }).click();
   await page.getByText("G0 已确认", { exact: true }).waitFor();
   const laptop = await inspectLayout();
   if (laptop.minimumFont < 12) throw new Error(`Laptop Research Room text is too small: ${laptop.minimumFont}px`);
@@ -154,7 +159,7 @@ try {
     `${JSON.stringify(
       {
         ok: true,
-        defaultEntry: "research-room",
+        defaultEntry: "board-room-research-evidence",
         realSnapshotLedger: true,
         factsAndInferencesSeparated: true,
         humanR0Decision: true,

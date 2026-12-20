@@ -141,6 +141,7 @@ function summarize(observations: Observation[]): ExperimentSummary {
 
 export class ExperimentService {
   private memoryProvider?: (projectId: string, state: GraphState) => DirectorMemory;
+  private outcomeListener?: (projectId: string, experiment: ExperimentRecord) => void;
 
   constructor(
     private readonly database: FoundryDatabase,
@@ -152,6 +153,10 @@ export class ExperimentService {
 
   setMemoryProvider(provider: (projectId: string, state: GraphState) => DirectorMemory): void {
     this.memoryProvider = provider;
+  }
+
+  setOutcomeListener(listener: (projectId: string, experiment: ExperimentRecord) => void): void {
+    this.outcomeListener = listener;
   }
 
   create(input: {
@@ -428,7 +433,13 @@ export class ExperimentService {
   }
 
   decideOutcome(experimentId: string, outcome: "passed" | "failed" | "inconclusive"): ExperimentRecord {
-    return this.database.transaction(() => this.decideOutcomeInTransaction(experimentId, outcome));
+    const result = this.database.transaction(() => this.decideOutcomeInTransaction(experimentId, outcome));
+    try {
+      this.outcomeListener?.(result.projectId, result);
+    } catch {
+      // Board triggers must never break experiment completion.
+    }
+    return result;
   }
 
   private decideOutcomeInTransaction(

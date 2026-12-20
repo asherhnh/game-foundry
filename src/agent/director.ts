@@ -14,7 +14,7 @@ import { createDefaultGameMechanismCatalog } from "../core/mechanism-plugins.js"
 import { AISettingsService } from "./ai-settings.js";
 import { commandInvocation, resolveExecutableCommand } from "../adapters/tools.js";
 import { codexReasoningEffort, prepareCodexRuntime } from "./codex-config.js";
-import { claudeExecArgs } from "./claude-config.js";
+import { claudeExecArgs, claudeRuntimeEnv } from "./claude-config.js";
 import type { DirectorConversationContext } from "../core/conversation.js";
 
 export type DirectorProposal = {
@@ -110,7 +110,7 @@ export type DirectorMemory = {
   } | null;
 };
 
-function killChildTree(child: ChildProcess): void {
+export function killChildTree(child: ChildProcess): void {
   if (!child.pid) return;
   if (process.platform === "win32") {
     const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
@@ -120,7 +120,7 @@ function killChildTree(child: ChildProcess): void {
   }
 }
 
-function runChild(
+export function runChild(
   invocation: { executable: string; args: string[]; windowsVerbatimArguments?: boolean },
   options: { cwd: string; input: string; timeout: number; env?: NodeJS.ProcessEnv }
 ): Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; timedOut: boolean; spawnError: string | null }> {
@@ -458,7 +458,7 @@ export class LocalCliDirectorGateway implements DirectorGateway {
 
     const args = claudeExecArgs(this.model);
     const invocation = commandInvocation(resolvedCommand, args);
-    const result = await runChild(invocation, { cwd: workdir, input: prompt, timeout });
+    const result = await runChild(invocation, { cwd: workdir, input: prompt, timeout, env: claudeRuntimeEnv() });
     if (result.spawnError) throw new Error(`Claude Code CLI 无法运行：${result.spawnError}`);
     if (result.timedOut) throw new Error(`Claude Code CLI 在 ${timeout}ms 内未返回；已终止进程树。`);
     if (result.status !== 0) {

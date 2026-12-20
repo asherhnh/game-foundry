@@ -9,6 +9,7 @@ import { analyzeDesign } from "../core/rules.js";
 import { analyzeSimulation } from "../core/simulation.js";
 import { stableHash } from "../core/evidence.js";
 import { createDirectory, listDirectory } from "../core/directory-browser.js";
+import type { AgentAnchor, AgentRole, AgentRoom } from "../core/agent-context.js";
 import {
   SYSTEM_MODEL_VERSION,
   SystemModelSchema,
@@ -364,6 +365,160 @@ async function handleApi(
     sendJson(response, 200, { listing: createDirectory({ parent: body.parent, name: body.name }) });
     return;
   }
+  if (url.pathname === "/api/agent/threads" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, {
+      threads: runtime.agents.listThreads(targetProject, url.searchParams.get("includeArchived") === "1"),
+      provider: runtime.agents.providerInfo(),
+      pending: runtime.agents.getPendingDecisions(targetProject)
+    });
+    return;
+  }
+  if (url.pathname === "/api/agent/threads" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; title?: string; kind?: "director" | "agent" | "board"; lastRoom?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    sendJson(response, 200, { thread: runtime.agents.createThread(targetProject, { title: body.title, kind: body.kind, lastRoom: body.lastRoom }) });
+    return;
+  }
+  const agentTurnsRoute = /^\/api\/agent\/threads\/([^/]+)\/turns$/.exec(url.pathname);
+  if (agentTurnsRoute && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      message?: string;
+      clientMessageId?: string;
+      room?: AgentRoom;
+      role?: AgentRole;
+      anchors?: AgentAnchor[];
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const threadId = decodeURIComponent(agentTurnsRoute[1]);
+    const result = runtime.agents.startTurn(targetProject, threadId, {
+      message: body.message ?? "",
+      clientMessageId: body.clientMessageId ?? "",
+      room: body.room,
+      role: body.role,
+      anchors: body.anchors
+    });
+    sendJson(response, 202, result);
+    return;
+  }
+  const agentRunRoute = /^\/api\/agent\/runs\/([^/]+)$/.exec(url.pathname);
+  if (agentRunRoute && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, { run: runtime.agents.getRun(targetProject, decodeURIComponent(agentRunRoute[1])) });
+    return;
+  }
+  const agentThreadRoute = /^\/api\/agent\/threads\/([^/]+)$/.exec(url.pathname);
+  if (agentThreadRoute) {
+    const threadId = decodeURIComponent(agentThreadRoute[1]);
+    if (request.method === "GET") {
+      const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+      sendJson(response, 200, { thread: runtime.agents.getThread(targetProject, threadId) });
+      return;
+    }
+    if (request.method === "PATCH") {
+      const body = await readJson<{ projectId?: string; title?: string; status?: "active" | "archived" }>(request);
+      const targetProject = body.projectId ?? runtime.demoProjectId;
+      let thread;
+      if (body.status === "archived") thread = runtime.agents.archiveThread(targetProject, threadId);
+      else if (body.status === "active") thread = runtime.agents.restoreThread(targetProject, threadId);
+      else if (typeof body.title === "string") thread = runtime.agents.renameThread(targetProject, threadId, body.title);
+      else throw new Error("没有需要更新的线程字段。");
+      sendJson(response, 200, { thread });
+      return;
+    }
+    if (request.method === "DELETE") {
+      const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+      sendJson(response, 200, runtime.agents.deleteThread(targetProject, threadId));
+      return;
+    }
+  }
+  if (url.pathname === "/api/agent/context-preview" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    const room = (url.searchParams.get("room") ?? "board") as AgentRoom;
+    const role: AgentRole = url.searchParams.get("role") === "board_agent" ? "board_agent" : "project_agent";
+    const anchorType = url.searchParams.get("anchorType");
+    const anchorId = url.searchParams.get("anchorId");
+    const context = await runtime.agents.contextPreview(targetProject, {
+      room,
+      role,
+      anchors: anchorType && anchorId ? [{ type: anchorType as AgentAnchor["type"], id: anchorId }] : []
+    });
+    sendJson(response, 200, { context });
+    return;
+  }
+  if (url.pathname === "/api/agent/actions" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, { actions: runtime.agents.listActions(targetProject), pending: runtime.agents.getPendingDecisions(targetProject) });
+    return;
+  }
+  const agentActionRoute = /^\/api\/agent\/actions\/([^/]+)\/(confirm|reject)$/.exec(url.pathname);
+  if (agentActionRoute && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; reason?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const actionId = decodeURIComponent(agentActionRoute[1]);
+    const action = agentActionRoute[2] === "confirm"
+      ? await runtime.agents.confirmAction(targetProject, actionId)
+      : runtime.agents.rejectAction(targetProject, actionId, body.reason ?? "");
+    sendJson(response, 200, {
+      action,
+      board: runtime.board.getState(targetProject),
+      gates: runtime.evidence.gates(targetProject),
+      pending: runtime.agents.getPendingDecisions(targetProject)
+    });
+    return;
+  }
+  if (url.pathname === "/api/board/state" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, { board: runtime.board.getState(targetProject), gates: runtime.evidence.gates(targetProject), pending: runtime.agents.getPendingDecisions(targetProject) });
+    return;
+  }
+  if (url.pathname === "/api/board/mandate" && request.method === "PUT") {
+    const body = await readJson<Record<string, unknown> & { projectId?: string; expectedVersion?: number | null }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const mandate = runtime.board.saveMandate(targetProject, body as Parameters<typeof runtime.board.saveMandate>[1], { expectedVersion: body.expectedVersion ?? null, approvedBy: "Human via Board Room" });
+    sendJson(response, 200, { mandate, board: runtime.board.getState(targetProject) });
+    return;
+  }
+  if (url.pathname === "/api/board/ledger/entries" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string; hours?: number | null; cashCents?: number | null; aiCents?: number | null; note?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const position = runtime.board.confirmLedger(targetProject, { hours: body.hours, cashCents: body.cashCents, aiCents: body.aiCents, note: body.note });
+    sendJson(response, 200, { ledger: position, board: runtime.board.getState(targetProject) });
+    return;
+  }
+  if (url.pathname === "/api/board/reviews" && request.method === "POST") {
+    const body = await readJson<{ projectId?: string }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const result = await runtime.board.requestManualReview(targetProject);
+    sendJson(response, 200, { ...result, board: result.state, pending: runtime.agents.getPendingDecisions(targetProject) });
+    return;
+  }
+  const boardDecisionRoute = /^\/api\/board\/reviews\/([^/]+)\/decide$/.exec(url.pathname);
+  if (boardDecisionRoute && request.method === "POST") {
+    const body = await readJson<{
+      projectId?: string;
+      optionId?: string;
+      decision?: Parameters<typeof runtime.board.decideReview>[2]["decision"];
+      approvedTranche?: Parameters<typeof runtime.board.decideReview>[2]["approvedTranche"];
+      conditions?: string;
+      overrideReason?: string;
+    }>(request);
+    const targetProject = body.projectId ?? runtime.demoProjectId;
+    const board = runtime.board.decideReview(
+      targetProject,
+      decodeURIComponent(boardDecisionRoute[1]),
+      { optionId: body.optionId, decision: body.decision, approvedTranche: body.approvedTranche, conditions: body.conditions, overrideReason: body.overrideReason },
+      "Human via Board Room"
+    );
+    sendJson(response, 200, { board, pending: runtime.agents.getPendingDecisions(targetProject) });
+    return;
+  }
+  if (url.pathname === "/api/decisions" && request.method === "GET") {
+    const targetProject = url.searchParams.get("projectId") ?? runtime.demoProjectId;
+    sendJson(response, 200, { decisions: runtime.agents.getPendingDecisions(targetProject), board: runtime.board.getState(targetProject) });
+    return;
+  }
   if (url.pathname === "/api/conversations" && request.method === "GET") {
     sendJson(response, 200, {
       projectId,
@@ -550,6 +705,8 @@ async function handleApi(
       simulation,
       doctor: { godot: runtime.godot.doctor(), itch: runtime.itch.doctor() },
       aiSettings: runtime.aiSettings.publicSettings(),
+      board: runtime.board.getState(projectId),
+      agentProvider: runtime.agents.providerInfo(),
       research: runtime.research.stateFor(projectId),
       slice: runtime.slices.stateFor(projectId),
       production: runtime.production.stateFor(projectId),

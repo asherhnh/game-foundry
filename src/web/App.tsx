@@ -11,6 +11,9 @@ import { LocalImpactMap } from "./LocalImpactMap";
 import type { ImpactReport } from "./impact-map-model";
 import { ExperimentDesignEditor, type ExperimentDesignInput } from "./ExperimentDesignEditor";
 import { DirectoryPickerDialog } from "./DirectoryPickerDialog";
+import { BoardRoom } from "./BoardRoom";
+import { AgentDock } from "./AgentDock";
+import { AgentWorkspace, type AgentRoomName } from "./AgentWorkspace";
 import {
   Activity,
   Archive,
@@ -579,6 +582,8 @@ type StatePayload = {
   simulation: SimulationReport | null;
   doctor: { godot: Doctor; itch: Doctor };
   aiSettings: AISettingsPublic;
+  board?: any;
+  agentProvider?: { kind: string; model: string; effort: string };
   research: ResearchState;
   slice: SliceState;
   production: ProductionState;
@@ -645,7 +650,7 @@ type ConversationSummary = {
 type ConversationRecord = ConversationSummary & { messages: ConversationMessage[] };
 
 const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }> = [
-  { id: "research", label: "Research Room", note: "行业与品类调研", icon: Search },
+  { id: "research", label: "Board Room", note: "董事会 · 调研与立项", icon: Search },
   { id: "studio", label: "Director Studio", note: "共创与校验", icon: Compass },
   { id: "iterations", label: "Iteration Lab", note: "推演与回退", icon: FlaskConical },
   { id: "experiments", label: "Experiment Lab", note: "试玩与反馈", icon: TestTube2 },
@@ -658,6 +663,18 @@ const nav: Array<{ id: View; label: string; note: string; icon: typeof Compass }
   { id: "evidence", label: "Evidence", note: "证据与门禁", icon: FileCheck2 },
   { id: "settings", label: "环境设置", note: "AI 与项目目录", icon: Settings2 }
 ];
+
+const AGENT_ROOM_BY_VIEW: Partial<Record<View, AgentRoomName>> = {
+  iterations: "iterations",
+  experiments: "experiments",
+  systems: "systems",
+  slice: "slice",
+  production: "production",
+  beta: "beta",
+  release: "release",
+  online: "online",
+  evidence: "evidence"
+};
 
 function displayDate(value: unknown): string {
   if (typeof value !== "string") return "—";
@@ -719,6 +736,7 @@ function findingCategoryLabel(category: ResearchFinding["category"]): string {
 
 export function App() {
   const [view, setView] = useState<View>("studio");
+  const [boardRoomTab, setBoardRoomTab] = useState<"board" | "research">("board");
   const [state, setState] = useState<StatePayload | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -816,7 +834,6 @@ export function App() {
   useEffect(() => {
     if (!state?.project.id) return;
     resetConversationState();
-    void loadConversationsForProject(state.project.id);
   }, [state?.project.id, state?.project.workspacePath]);
 
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1712,6 +1729,46 @@ export function App() {
     requestedReviewsRef.current.add(pendingTraceReviewKey);
     void reviewCapturedSession(pendingTraceReview.id, pendingTraceReview.labId);
   }, [pendingTraceReviewKey, view]);
+
+  async function acceptAgentDesignProposal(agentProposal: Record<string, any>, messageId: string, metadata?: Record<string, any>) {
+    if (!agentProposal?.patch || !state?.project.id) return;
+    setProposal(agentProposal as Proposal);
+    setProposalMessageId(messageId);
+    setProposalPrompt("");
+    setInspectorOpen(true);
+    if (Array.isArray(metadata?.previewFindings)) {
+      setPreviewFindings(metadata.previewFindings as Finding[]);
+      setImpactReport((metadata.impact as ImpactReport | null) ?? null);
+      return;
+    }
+    if (Number(agentProposal.patch.baseRevision) !== state.project.revision) {
+      setPreviewFindings([]);
+      setImpactReport(null);
+      return;
+    }
+    try {
+      const preview = await api<{ findings: Finding[]; impact: ImpactReport | null }>("/api/design/preview", {
+        method: "POST",
+        body: JSON.stringify({ projectId: state.project.id, patch: agentProposal.patch })
+      });
+      setPreviewFindings(preview.findings ?? []);
+      setImpactReport(preview.impact ?? null);
+    } catch (previewError) {
+      setPreviewFindings([]);
+      setImpactReport(null);
+      setError(previewError instanceof Error ? previewError.message : String(previewError));
+    }
+  }
+
+  function acceptAgentAction(action: { toolId?: string; status?: string }) {
+    if (action.toolId === "design.commitPatch" && action.status === "applied") {
+      setProposal(null);
+      setProposalMessageId(null);
+      setProposalPrompt("");
+      setPreviewFindings([]);
+      setImpactReport(null);
+    }
+  }
 
   async function submitMessage() {
     const text = message.trim();
@@ -2681,7 +2738,7 @@ export function App() {
           {nav.map((item) => {
             const Icon = item.icon;
             return (
-              <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => setView(item.id)}>
+              <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => { setView(item.id); if (item.id === "research") setBoardRoomTab("board"); }}>
                 <Icon size={18} />
                 <span><strong>{item.label}</strong><small>{item.note}</small></span>
                 {view === item.id && <ChevronRight size={16} />}
@@ -2717,7 +2774,18 @@ export function App() {
 
         {error && <div className="error-banner"><CircleAlert size={16} /> {error}<button onClick={() => setError(null)}><X size={15} /></button></div>}
 
-        {view === "research" && (
+        {view === "research" && state && boardRoomTab === "board" && (
+          <BoardRoom
+            projectId={state.project.id}
+            projectName={state.project.name}
+            state={state}
+            api={api}
+            refresh={refresh}
+            onOpenResearchEvidence={() => setBoardRoomTab("research")}
+          />
+        )}
+
+        {view === "research" && boardRoomTab === "research" && (
           <div className="wide-view research-view">
             <section className="panel research-panel">
               <div className="research-head">
@@ -2895,126 +2963,20 @@ export function App() {
         {view === "studio" && (
           <div className={`studio-grid ${inspectorOpen ? "inspector-open" : ""} ${impactExpanded ? "impact-expanded" : ""}`}>
             <button type="button" className="studio-inspector-backdrop" aria-label="关闭验收与方案面板" onClick={() => setInspectorOpen(false)} />
-            <section className="chat-panel panel">
-              <div className="panel-heading"><div><MessageSquareText size={17} /><span>Director</span></div><small>evidence first</small></div>
-              <div className="conversation-bar">
-                <div className="conversation-select-row">
-                  {renamingConversation ? (
-                    <div className="conversation-rename">
-                      <input
-                        aria-label="会话标题"
-                        autoFocus
-                        maxLength={120}
-                        value={conversationTitleDraft}
-                        onChange={(event) => setConversationTitleDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            void renameActiveConversation();
-                          }
-                          if (event.key === "Escape") setRenamingConversation(false);
-                        }}
-                      />
-                      <button type="button" aria-label="保存会话标题" onClick={() => void renameActiveConversation()}><Check size={13} /></button>
-                      <button type="button" aria-label="取消重命名" onClick={() => setRenamingConversation(false)}><X size={13} /></button>
-                    </div>
-                  ) : (
-                    <select
-                      aria-label="切换会话"
-                      value={activeConversationId ?? ""}
-                      disabled={conversationLoading || conversations.length === 0}
-                      onChange={(event) => {
-                        if (event.target.value) void openConversation(event.target.value);
-                      }}
-                    >
-                      {!activeConversationId && <option value="">{conversationLoading ? "加载会话…" : "暂无会话"}</option>}
-                      {conversations.map((conversation) => (
-                        <option key={conversation.id} value={conversation.id}>
-                          {conversation.status === "archived" ? "［已归档］ " : ""}{conversation.title} · {conversation.messageCount}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <button type="button" className="conversation-icon-button" aria-label="新建会话" title="新建会话" disabled={conversationLoading || busy} onClick={() => void createConversation()}><Plus size={14} /></button>
-                  {!renamingConversation && (
-                    <button
-                      type="button"
-                      className="conversation-icon-button"
-                      aria-label="重命名会话"
-                      title="重命名会话"
-                      disabled={!activeConversationId || conversationLoading}
-                      onClick={() => {
-                        const active = conversations.find((item) => item.id === activeConversationId);
-                        setConversationTitleDraft(active?.title ?? "");
-                        setRenamingConversation(true);
-                      }}
-                    ><Pencil size={13} /></button>
-                  )}
-                  <button
-                    type="button"
-                    className="conversation-icon-button"
-                    aria-label={conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? "恢复会话" : "归档会话"}
-                    title={conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? "恢复会话" : "归档会话"}
-                    disabled={!activeConversationId || conversationLoading}
-                    onClick={() => {
-                      const active = conversations.find((item) => item.id === activeConversationId);
-                      if (active && activeConversationId) {
-                        void setConversationStatus(activeConversationId, active.status === "archived" ? "active" : "archived");
-                      }
-                    }}
-                  >{conversations.find((item) => item.id === activeConversationId)?.status === "archived" ? <RotateCcw size={13} /> : <Archive size={13} />}</button>
-                  {deleteConversationId === activeConversationId && activeConversationId ? (
-                    <>
-                      <button type="button" className="conversation-delete-confirm" aria-label="确认永久删除会话" onClick={() => void deleteConversation(activeConversationId)}>确认删除</button>
-                      <button type="button" className="conversation-icon-button" aria-label="取消删除会话" onClick={() => setDeleteConversationId(null)}><X size={13} /></button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="conversation-icon-button danger"
-                      aria-label="删除会话"
-                      title="永久删除会话"
-                      disabled={!activeConversationId || conversationLoading}
-                      onClick={() => setDeleteConversationId(activeConversationId)}
-                    ><Trash2 size={13} /></button>
-                  )}
-                </div>
-                <div className="conversation-scope" title={workspaceMemoryPath ?? state?.project.workspacePath ?? ""}>
-                  <FolderKanban size={12} />
-                  <span>工作空间记忆隔离</span>
-                  <code>{(workspaceMemoryPath ?? state?.project.workspacePath ?? "未配置").split(/[\\/]/).filter(Boolean).at(-1)}</code>
-                </div>
-              </div>
-              <div className="messages" ref={messagesRef}>
-                {!conversationLoading && messages.length === 0 && (
-                  <div className="message assistant conversation-empty">
-                    <span>D</span>
-                    <p>当前会话只读取本项目工作空间的记忆。可以直接描述你想验证或修改的游戏体验。</p>
-                  </div>
-                )}
-                {messages.map((item) => <div key={item.id} className={`message ${item.role}`}><span>{item.role === "assistant" ? "D" : item.role === "system" ? "SYS" : "YOU"}</span><p>{item.text}</p></div>)}
-                {busy && <div className="thinking"><Sparkles size={15} /><span>Director is compiling a structured change…</span></div>}
-              </div>
-              <div className="prompt-box">
-                <textarea
-                  disabled={conversationLoading || activeConversationArchived}
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      void submitMessage();
-                    }
-                  }}
-                  placeholder={activeConversationArchived ? "已归档会话只读；点击上方恢复后才能继续" : "例如：把过热做得更紧张，让玩家必须在贪刀和主动释放之间判断"}
-                  rows={3}
+            <section className="chat-panel panel studio-agent-panel">
+              {state && (
+                <AgentWorkspace
+                  projectId={state.project.id}
+                  room="studio"
+                  role="project_agent"
+                  api={api}
+                  provider={state.agentProvider}
+                  embedded
+                  onChange={() => refresh()}
+                  onDesignProposal={(agentProposal, messageId, metadata) => acceptAgentDesignProposal(agentProposal, messageId, metadata)}
+                  onActionConfirmed={acceptAgentAction}
                 />
-                <button onClick={() => void submitMessage()} disabled={busy || conversationLoading || activeConversationArchived || !activeConversationId || !message.trim()}><Send size={16} />发送</button>
-              </div>
-              <div className="prompt-examples">
-                <button onClick={() => setMessage("把过热做得更紧张，让玩家在贪刀和主动释放之间判断")}>收紧过热决策</button>
-                <button onClick={() => setMessage("冲刺时贴着敌人攻击帧闪开，获得短暂反击机会")}>改冲刺时机</button>
-              </div>
+              )}
             </section>
 
             {state ? (
@@ -4194,6 +4156,20 @@ export function App() {
           </div>
         )}
       </main>
+      {state && view !== "research" && view !== "studio" && AGENT_ROOM_BY_VIEW[view] && (
+        <AgentDock
+          projectId={state.project.id}
+          room={AGENT_ROOM_BY_VIEW[view]!}
+          roomLabel={nav.find((item) => item.id === view)?.label ?? view}
+          api={api}
+          provider={state.agentProvider}
+          onChange={() => refresh()}
+          onOpenBoard={() => {
+            setBoardRoomTab("board");
+            setView("research");
+          }}
+        />
+      )}
       {renderProjectCenter()}
       {renderDirectoryPicker()}
     </div>

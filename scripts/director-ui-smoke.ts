@@ -15,8 +15,28 @@ let server: ReturnType<typeof createFoundryServer>["server"] | null = null;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
 try {
   mock = createServer((request, response) => {
-    request.resume();
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
     request.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      if (body.includes("You are Game Foundry's Project Agent")) {
+        response.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: "Director 通道已恢复，模型方案已返回。",
+                    suggestions: [],
+                    toolCalls: [{ toolId: "design.proposePatch", args: { prompt: "验证 Director 能否返回结构化方案" }, reason: "生成结构化设计提案" }]
+                  })
+                }
+              }
+            ]
+          })
+        );
+        return;
+      }
       const project = runtime.graph.listProjects().find((item) => item.name === "Ember Ring")!;
       const state = runtime.graph.getState(project.id);
       const proposal = {
@@ -120,8 +140,8 @@ try {
   const zoomAfter = await page.locator(".impact-view-controls span").textContent();
   if (zoomBefore === zoomAfter) throw new Error("Impact graph zoom control did not respond.");
   await page.getByRole("button", { name: "适应画布" }).click();
-  await page.locator(".prompt-box textarea").fill("验证 Director 能否返回结构化方案");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByLabel("Agent 消息").fill("验证 Director 能否返回结构化方案");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page
     .getByText("Director 通道已恢复，模型方案已返回。", { exact: true })
     .waitFor({ timeout: 20_000 })

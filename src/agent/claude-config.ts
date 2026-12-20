@@ -148,3 +148,11 @@ export function allowedClaudeProviderEnv(
   }
   return result;
 }
+
+export function claudeRuntimeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const result = allowedClaudeProviderEnv(env);
+  for (const name of ["PATH", "PATHEXT", "SYSTEMROOT", "SystemRoot", "COMSPEC", "ComSpec", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE"]) {
+    if (env[name] !== undefined) result[name] = env[name];
+  }
+  return result;
+}

@@ -13,7 +13,7 @@ const runtime = createFoundry(tempRoot, { seed: true });
 let mock: ReturnType<typeof createServer> | null = null;
 let server: ReturnType<typeof createFoundryServer>["server"] | null = null;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null;
-let proposalCounter = 0;
+let fallbackCounter = 0;
 
 try {
   const demo = runtime.graph.listProjects().find((project) => project.name === "Ember Ring")!;
@@ -26,18 +26,37 @@ try {
     const chunks: Buffer[] = [];
     request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
     request.on("end", () => {
-      proposalCounter += 1;
+      const body = Buffer.concat(chunks).toString("utf8");
+      const turn = body.includes("第一会话") ? 1 : body.includes("第二会话") ? 2 : body.includes("B 项目独立会话") ? 3 : (fallbackCounter += 1);
+      if (body.includes("You are Game Foundry's Project Agent")) {
+        response.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: `会话记忆验证回复 ${turn}`,
+                    suggestions: [],
+                    toolCalls: [{ toolId: "design.proposePatch", args: { prompt: turn === 1 ? "第一会话：验证工作空间记忆隔离" : turn === 2 ? "第二会话只讨论冲刺窗口" : "B 项目独立会话，不应看到 A 项目" }, reason: "生成会话内设计提案" }]
+                  })
+                }
+              }
+            ]
+          })
+        );
+        return;
+      }
       const activeId = runtime.graph.getActiveProjectId() ?? demo.id;
       const state = runtime.graph.getState(activeId);
-      const nodeId = `assumption:conversation_fixture_${proposalCounter}`;
+      const nodeId = `assumption:conversation_fixture_${turn}`;
       const proposal = {
-        reply: `会话记忆验证回复 ${proposalCounter}`,
+        reply: `会话记忆验证回复 ${turn}`,
         strongestCounterargument: "仅用于验证会话持久化，不代表真实设计结论。",
         strongerAlternative: null,
         patch: {
-          id: `patch_conversation_fixture_${proposalCounter}`,
+          id: `patch_conversation_fixture_${turn}`,
           baseRevision: state.project.revision,
-          title: `会话记忆验证 ${proposalCounter}`,
+          title: `会话记忆验证 ${turn}`,
           rationale: "验证会话、消息、提案恢复和工作空间隔离。",
           confidence: 0.7,
           assumptions: [],
@@ -96,9 +115,9 @@ try {
 
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
-  await page.getByLabel("切换会话").waitFor();
-  await page.locator(".prompt-box textarea").fill("第一会话：验证工作空间记忆隔离");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByLabel("Agent 线程").waitFor();
+  await page.getByLabel("Agent 消息").fill("第一会话：验证工作空间记忆隔离");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page.getByText("会话记忆验证回复 1", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByRole("heading", { name: "会话记忆验证 1" }).waitFor();
 
@@ -115,41 +134,43 @@ try {
   await page.getByRole("heading", { name: "Ember Ring" }).waitFor();
   await page.getByText("会话记忆验证回复 1", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "会话记忆验证 1" }).waitFor();
-  await page.getByRole("button", { name: "重命名会话" }).click();
-  await page.getByRole("textbox", { name: "会话标题", exact: true }).fill("释放节奏主会话");
-  await page.getByRole("textbox", { name: "会话标题", exact: true }).press("Enter");
-  await page.getByRole("button", { name: "重命名会话" }).waitFor();
+  await page.getByRole("button", { name: "重命名线程", exact: true }).click();
+  await page.getByRole("textbox", { name: "线程标题", exact: true }).fill("释放节奏主会话");
+  await page.getByRole("textbox", { name: "线程标题", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "重命名线程", exact: true }).waitFor();
 
-  await page.getByRole("button", { name: "新建会话" }).click();
-  await page.getByRole("textbox", { name: "会话标题", exact: true }).fill("冲刺验证会话");
-  await page.getByRole("textbox", { name: "会话标题", exact: true }).press("Enter");
-  await page.getByRole("button", { name: "重命名会话" }).waitFor();
-  await page.locator(".prompt-box textarea").fill("第二会话只讨论冲刺窗口");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByRole("button", { name: "新建线程" }).click();
+  await page.getByRole("button", { name: "重命名线程", exact: true }).click();
+  await page.getByRole("textbox", { name: "线程标题", exact: true }).fill("冲刺验证会话");
+  await page.getByRole("textbox", { name: "线程标题", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "重命名线程", exact: true }).waitFor();
+  await page.getByLabel("Agent 消息").fill("第二会话只讨论冲刺窗口");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page.getByText("会话记忆验证回复 2", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByRole("heading", { name: "会话记忆验证 2" }).waitFor();
 
   const afterSecond = runtime.conversations.list(demo.id, true);
   if (afterSecond.length !== 2) throw new Error("New conversation was not persisted.");
   const secondConversation = afterSecond.find((item) => item.id !== firstConversationId)!;
-  await page.getByLabel("切换会话").selectOption(firstConversationId);
+  await page.getByLabel("Agent 线程").selectOption(firstConversationId);
   await page.getByText("会话记忆验证回复 1", { exact: true }).waitFor();
   if ((await page.getByText("会话记忆验证回复 2", { exact: true }).count()) !== 0) {
     throw new Error("Messages from another conversation leaked into the selected conversation.");
   }
 
-  await page.getByLabel("切换会话").selectOption(secondConversation.id);
+  await page.getByLabel("Agent 线程").selectOption(secondConversation.id);
   await page.getByText("会话记忆验证回复 2", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "归档会话" }).click();
+  await page.getByRole("button", { name: "归档线程" }).click();
   await page.getByText("会话记忆验证回复 1", { exact: true }).waitFor();
   const archived = runtime.conversations.get(demo.id, secondConversation.id);
   if (archived.status !== "archived") throw new Error("Conversation archive did not persist.");
-  await page.getByLabel("切换会话").selectOption(secondConversation.id);
-  await page.getByRole("button", { name: "恢复会话" }).click();
-  await page.getByRole("button", { name: "归档会话" }).waitFor();
-  await page.getByRole("button", { name: "删除会话" }).click();
-  await page.getByRole("button", { name: "确认永久删除会话" }).click();
-  await page.getByLabel("切换会话").selectOption(firstConversationId);
+  await page.getByLabel("Agent 线程").selectOption(secondConversation.id);
+  await page.getByRole("button", { name: "恢复线程" }).click();
+  await page.getByLabel("Agent 线程").selectOption(secondConversation.id);
+  await page.getByRole("button", { name: "归档线程" }).waitFor();
+  await page.getByRole("button", { name: "删除线程" }).click();
+  await page.getByRole("button", { name: "确认删除" }).click();
+  await page.getByLabel("Agent 线程").selectOption(firstConversationId);
   await page.getByText("会话记忆验证回复 1", { exact: true }).waitFor();
   if (runtime.conversations.list(demo.id, true).some((item) => item.id === secondConversation.id)) {
     throw new Error("Conversation delete did not persist.");
@@ -165,9 +186,9 @@ try {
   await page.locator(".project-card").filter({ hasText: "隔离项目 B" }).getByRole("button", { name: "打开" }).click();
   await page.getByRole("heading", { name: "隔离项目 B" }).waitFor();
   await page.locator(".nav-item").filter({ hasText: "Director Studio" }).click();
-  await page.getByLabel("切换会话").waitFor();
-  await page.locator(".prompt-box textarea").fill("B 项目独立会话，不应看到 A 项目");
-  await page.getByRole("button", { name: /发送/ }).click();
+  await page.getByLabel("Agent 线程").waitFor();
+  await page.getByLabel("Agent 消息").fill("B 项目独立会话，不应看到 A 项目");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await page.getByText("会话记忆验证回复 3", { exact: true }).waitFor({ timeout: 20_000 });
   if ((await page.getByText("第一会话：验证工作空间记忆隔离", { exact: true }).count()) !== 0) {
     throw new Error("Conversation memory leaked across project workspaces.");

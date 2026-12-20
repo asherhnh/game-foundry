@@ -36,6 +36,10 @@ import { OnlineService } from "./online.js";
 import { AssetIntakeService } from "./asset-intake.js";
 import { ExternalAssetProvider } from "./asset-generation.js";
 import { ConversationService } from "./conversation.js";
+import { BoardService } from "./board.js";
+import { AgentContextService } from "./agent-context.js";
+import { AgentRuntime } from "./agent-runtime.js";
+import { AgentModelClient } from "../agent/agent-model-client.js";
 
 export type FoundryRuntime = {
   rootDir: string;
@@ -71,6 +75,9 @@ export type FoundryRuntime = {
   director: DirectorGateway;
   aiSettings: AISettingsService;
   conversations: ConversationService;
+  board: BoardService;
+  agentContext: AgentContextService;
+  agents: AgentRuntime;
   demoProjectId: string;
   holdoutProjectId: string;
   pulseProjectId: string;
@@ -170,6 +177,41 @@ export function createFoundry(
   );
   online = new OnlineService(database, graph, evidence, release);
   const assetProvider = new ExternalAssetProvider(graph, assets);
+  const board = new BoardService(database, graph, evidence, jobs, grants);
+  board.setResearch(research);
+  board.setExperiments(experiments);
+  const agentContext = new AgentContextService(database, graph, evidence);
+  const agentModelClient = new AgentModelClient(aiSettings);
+  const agents = new AgentRuntime(
+    database,
+    graph,
+    evidence,
+    conversations,
+    research,
+    experiments,
+    iterations,
+    iterationMemory,
+    director,
+    board,
+    agentContext,
+    agentModelClient
+  );
+  agentContext.setSources({
+    research,
+    experiments,
+    iterationMemory,
+    board,
+    iterations,
+    slices,
+    production,
+    beta,
+    release,
+    online
+  });
+  board.setContextBuilder((projectId) => agents.contextPreview(projectId, { room: "board", role: "board_agent" }));
+  board.setMemoGenerator((review, context) => agents.generateBoardMemo({ ...review, triggerLabel: review.triggerType }, context));
+  research.setBriefReadyListener((projectId, briefId) => board.notifyResearchBriefReady(projectId, briefId));
+  experiments.setOutcomeListener((projectId, experiment) => board.notifyExperimentOutcome(projectId, experiment));
   if (options.seed !== false) {
     seedDemo(database, graph, evidence);
     seedHoldout(database, graph, evidence);
@@ -209,6 +251,9 @@ export function createFoundry(
     director,
     aiSettings,
     conversations,
+    board,
+    agentContext,
+    agents,
     demoProjectId: DEMO_PROJECT_ID,
     holdoutProjectId: HOLDOUT_PROJECT_ID,
     pulseProjectId: PULSE_PROJECT_ID

@@ -54,9 +54,22 @@ outputs\启动 Game Foundry.exe
 - 后续生成的 Godot 微原型与设计产物写入当前项目目录的 `labs/` 等子目录；归档或永久删除只清理平台数据，不会替你删除工作目录里的源码与素材。
 - 三个内置示例使用 `.foundry/sample-workspaces/` 下的隔离目录，避免示例实验污染你的正式项目。
 
-### R0 行业与品类调研 + G0 立项门
+### 全局 Agent 与常设董事会 Board Room
 
-- 新建用户项目从 **R0 / Research Room** 开始，不再直接跳进玩法编辑。
+- **只有一个 Agent 界面**：统一 `AgentWorkspace` 嵌入 Director Studio 左栏和 Board Room 主区；其他房间使用带待确认数量的右下折叠 pill 和右侧遮罩抽屉，不挤压页面。线程按项目隔离，可新建、切换、重命名、归档／恢复、删除；历史 Director 会话继续兼容。
+- **异步、可追踪、幂等**：发送消息只创建持久 Run 并立即返回 `202 + runId`；阶段来自真实 `agent_turn_runs`（读取上下文→生成→校验→执行），不画假进度。相同 `clientMessageId` 并发提交只产生一次模型调用与一条用户消息。
+- **三层上下文**：服务端生成 `AgentContextPack`（核心层→房间层→按需读取），超预算显式写入 `omittedSections`，锚点只能属于当前项目。上下文查看器会显示将发送给哪个 Provider／模型、估算 tokens、digest；API Key、admin token、其他项目内容不会进入上下文。
+- **环境沿用与隐私**：OpenAI 兼容、DeepSeek、Codex CLI、Claude Code、本地确定性五类入口共用当前配置，默认思考等级 `max`。本地 CLI 在空临时目录、只读、无工具／无 MCP、最小环境下运行；财务明细可标为仅本地预算校验不发送给模型，但 Board 仍可在本地用限额与 runway 做确定性检查。
+- **工具分级由服务端决定**：只读、可逆草稿、需人工确认三层；确认接口只接收 `actionId`，使用服务端保存的参数并校验状态、过期、项目、基线修订与摘要，重复确认返回同一结果。发布、冻结点、花费、删除、Board 表决、G0 确认与最终 GO/NO-GO 从不注册为 Agent 工具。
+- **Board Agent 是常设委员会，不是调研页换皮**：独立于 Project Agent，只回答“现在是否还值得投下一档、有没有更值得的替代方向、什么信号应当缩范围／转向／暂停／停止”。首屏是“第一次董事会”和三个开头 chip；对话提取 `InvestmentMandate`（所有者目标、时间、工时、现金与 AI 预算、最大损失、底线、币种、财务隐私）后给一张可编辑草案卡，一次确认生效。
+- **投资档案与一屏决策**：右侧投资档案分论题／资源账本／调研／历史；主区始终是最新 `BoardMemo` 或 Board 对话。Memo 包含建议与置信度、三条事实／推断／假设依据、最强反证、最弱假设、2–3 个附成本与风险的具体选项、KILL／SCALE 标准、下一证据与下次触发点。人可改选，但覆盖建议必须写理由，同时保留 Board 异议供下次复议先复核。
+- **分档放款与资源账本**：每次决议只批准下一档工时、现金、AI 预算与期限；账本自动汇总 Job、Grant、Agent usage 与手工确认，最多让用户确认实际工时与实际花费两项，未知保持 `null`，超过 7 天未确认标 stale，不估算利润或销量。
+- **触发与反 fake work**：V1 自动触发 `r0_brief_ready`、G0 后首个 `first_experiment_outcome`、预算／工期偏差 ≥20%；任意房间可手动召开董事会。无新证据或资源变化时确定性返回“无需复议”，0 次模型调用、0 份纪要；自动模型复议每项目每日最多 2 次且受 AI 预算约束。已批准后再运行 `research.run` 会升级为人工确认，并明确警告会替代旧调研、退回 R0、使旧批准失效。
+- **当前范围**：单项目、单 Board、自动触发默认开启、周例会默认关闭；跨项目投资组合、多 Board 人格、动态并行、后台无人值守与远程多用户后置。
+
+### R0 调研证据 + G0 立项门
+
+- 新建用户项目从 **Board Room** 开始。Board 主区负责投资对话、授权书与复议；点击右上“调研证据”进入原 Steam 调研与人工 R0/G0 页面。
 - AI 从 Steam 美国区公共商店接口抓取品类顶部样本，保存名称、价格、上线日期、类型、单人/多人标签、Steam 用户推荐数和原始来源 URL。
 - 每份来源快照有 SHA-256；外部事实与 AI 推断分开显示，并保留最强反证与下一步最便宜的验证。
 - 有效比较样本少于 3 个时保持“证据不足”，不能由人强推；快照 30 天后自动过期，重新调研会让旧批准和旧 G0 确认失效。
@@ -140,9 +153,9 @@ pnpm run dev:server
 
 浏览器打开 <http://127.0.0.1:4317>。
 
-### Director 会话、局部影响图与数值系统
+### Director 统一 Agent、局部影响图与数值系统
 
-- **会话持久化**：Director Studio 的每个会话按项目保存在本机；可新建、切换、重命名、归档／恢复、永久删除；未提交提案刷新或重启后可恢复；已归档会话只读。
+- **统一 AgentWorkspace**：Director Studio 左栏、Board Room 主区和其他房间抽屉使用同一套线程、上下文、异步 Run 与动作卡组件；会话按项目保存在本机，可新建、切换、重命名、归档／恢复、永久删除。
 - **工作空间记忆隔离**：记忆写入当前项目工作目录的 `.foundry/memory/`；切换项目即切换会话列表与记忆，A 项目不会读取 B 项目的会话、提案、项目上下文或待决事项。
 - **Local Impact Map**：局部影响图提供玩家体验、系统关系、制作依赖、证据门禁四种投影，突出本次改动直接影响的 5–20 个节点、连锁波及、失效证据与受影响门禁；支持缩放、平移、聚焦、键盘操作与全屏。人只在需要解释影响时查看，不维护第二套图。
 - **Systems & Numbers Studio**：从空白或热量模板可视化建模数值系统；8 类流节点（来源／资源池／转换器／门／寄存器／延迟／消耗／终局统计）可增删、拖动、连线；模型名称／说明／模拟回合／种子／备注、节点（含 ID 改名自动迁移引用、颜色、公式）、参数（显示名／单位／说明／范围／绑定属性）、类／属性／枚举（增删改、字段值与默认值）、派生分析维度、保存视图全部可编辑。
@@ -161,8 +174,8 @@ pnpm run dev:server
 
 ### 标准迭代闭环
 
-1. **R0 Research Room**：抓取并评估品类样本；人选择推进、缩范围或停止。
-2. **G0 立项确认**：Director 把调研与反证写进宪章结构；人确认当前立项依据。
+1. **Board Room**：第一次董事会确认投资授权书；检索并评估品类样本，生成带反证、选项、KILL／SCALE 的 BoardMemo，人决定下一档资源。
+2. **G0 立项确认**：Project Agent 把调研、论题与反证写成宪章 DesignPatch 草案；人确认提交并放行当前 G0。
 3. **Director Studio**：输入一个机制或体验方向，读取推荐、最强反证、替代方案、实时规则与迭代记忆。
 4. **Sketch / Iteration Lab**：发散想法先放 Sketch；明确采用后成为隔离场景，不修改主线。
 5. **机制搜索**：只扫描插件声明的有界候选空间，先淘汰退化、支配、静态、不可操作或过宽方案。
@@ -256,7 +269,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 90 项自动测试
+pnpm test                 # 当前 97 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -272,6 +285,7 @@ pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
 pnpm run smoke:projects-ui       # 首页、新建、切换、编辑名称与说明、归档、恢复、确认删除
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
+pnpm run smoke:board-ui          # 授权书→调研→自动Memo→覆盖决议→G0→G1自动复议→上下文→全局抽屉
 pnpm run smoke:experiment-ui     # 回响实验创建、实验设计编辑与持久化、首条观察后锁定
 pnpm run smoke:director-ui       # Director 对话、局部影响图四投影、缩放/聚焦/全屏
 pnpm run smoke:conversation-ui   # 会话持久化、重命名、归档/恢复、项目记忆隔离
@@ -287,11 +301,11 @@ pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-上述会启动隔离临时数据库和本地服务的 14 套浏览器回归：`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:experiment-ui`、`smoke:director-ui`、`smoke:conversation-ui`、`smoke:systems-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui`；手动 UI smoke 需要先启动 `dev:server`。
+上述会启动隔离临时数据库和本地服务的 15 套浏览器回归：`smoke:board-ui`、`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:experiment-ui`、`smoke:director-ui`、`smoke:conversation-ui`、`smoke:systems-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui`；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 90 项自动测试与 14 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面与常设 Board 闭环，并由 97 项自动测试与 15 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
@@ -369,9 +383,21 @@ pnpm run dev:server
 - Generated Godot micro-prototypes and design artifacts go under the current project workspace (for example `labs/`). Archiving or permanently deleting a project removes platform records only; it never deletes your source files or assets.
 - Built-in samples use isolated directories under `.foundry/sample-workspaces/`.
 
+### Global Agent and standing Board Room
+
+- **One Agent interface**: the shared `AgentWorkspace` is embedded in Director Studio's left column and the Board Room main area. Other rooms expose a collapsible bottom-right pill with pending-decision count and a masked right-side drawer that never squeezes the page. Threads are project-isolated and can be created, switched, renamed, archived/restored and deleted; legacy Director conversations stay readable.
+- **Asynchronous, observable and idempotent**: a turn persists a Run and returns `202 + runId`; phases come from real `agent_turn_runs` records (read context → generate → validate → execute), never fake animation. Ten concurrent submissions with the same `clientMessageId` create one user message and one model call.
+- **Layered context**: the server builds an `AgentContextPack` (core → room → on-demand reads), records every `omittedSections` cut, and rejects anchors outside the current project. The context inspector shows provider/model, estimated tokens and digest; API keys, admin tokens and other projects never enter the pack.
+- **Reuse and privacy**: all five providers (OpenAI-compatible, DeepSeek, Codex CLI, Claude Code, local deterministic) reuse existing configuration and default to `max` reasoning. Local CLIs run read-only in an empty temporary cwd with no tools/MCP and a minimal environment. Mandate and ledger amounts may be marked local-only for deterministic budget checks and withheld from the model.
+- **Server-owned tool authority**: read, reversible draft and human-confirmed tiers are enforced by the Tool Registry. Confirmation accepts only `actionId` and uses server-stored args after checking state, expiry, project, base revision and digest; replay returns the same result. Publishing, freezing, spending, deletion, Board voting, G0 confirmation and final GO/NO-GO are never registered as Agent tools.
+- **Board Agent is a standing committee**: independent of the Project Agent, it answers whether the current direction still deserves the next tranche, whether a concrete alternative is better, and what signal should cause narrowing/pivot/pause/stop. Cold start shows “First Board Meeting” and three opening chips. Conversation extracts an editable `InvestmentMandate` (owner objective, deadline, hours, cash/AI budgets, max loss, red lines, currency, financial privacy) for one-click confirmation.
+- **One-screen memo, versioned thesis and resource ledger**: the archive holds thesis / resource ledger / research / history; the main area always shows the current BoardMemo or Board conversation. A memo contains recommendation and confidence, three fact/inference/assumption findings, strongest counterargument, weakest assumption, 2–3 concrete options with cost/risk, KILL/SCALE criteria, next evidence and next trigger. Overriding the recommendation requires a written reason and preserves the Board reservation for the next review. Each decision approves only the next tranche of hours, cash, AI budget and deadline. The ledger aggregates jobs, grants and Agent usage, asks the human for at most actual hours and actual spend, keeps unknown values `null`, marks data stale after seven days and never fabricates profit or sales.
+- **Triggers without fake work**: V1 automatically reviews `r0_brief_ready`, the first post-G0 `first_experiment_outcome`, and budget/deadline deviation ≥20%; any room can request a manual review. With no new evidence or resource change, the platform returns “no review needed” deterministically with zero model calls and zero minutes. Automatic model reviews are capped at two per project per day and constrained by the AI budget. Re-running `research.run` after approval becomes a human-confirmed action that warns it will replace research, return to R0 and invalidate prior approvals.
+- **Boundary**: single project, single Board, automatic triggers on, weekly meeting off. Cross-project portfolio Board, multiple Board personas, dynamic parallelism, unattended operation, remote access and multi-user mode are deferred.
+
 ### R0 research and G0 charter gate
 
-- New user projects start in **R0 / Research Room**, not directly in gameplay editing.
+- New user projects start in **Board Room**. The main area hosts investment conversation, Mandate and reviews; **Research Evidence** opens the existing Steam research and human R0/G0 page.
 - The Research Agent captures top comparable games from Steam's public US storefront API: price, release date, genres, single/multiplayer tags, Steam recommendation totals and original source URLs.
 - Every source snapshot carries a SHA-256 digest. External facts and AI inferences are shown separately with the strongest counterargument and cheapest next validation.
 - Fewer than 3 valid comparables stays **insufficient evidence** and cannot be forced through. Snapshots expire after 30 days; re-running invalidates prior approvals and G0 confirmations.
@@ -441,9 +467,9 @@ pnpm run dev:server
 - A narrow hotfix runs through a fresh release candidate, digest checks, Windows export and clean-directory verification, a Director-AI GO bound to hotfix evidence, Broker publish and channel readback. Failed steps remain failed records and never pretend success.
 - A post-release observation window records hours, scope, new errors and residual notes. It cannot pass while critical incidents are unresolved; passing emits online technical evidence and only then completes G6.
 
-### Director conversations, local impact map and Systems & Numbers Studio
+### Director as the unified Agent, local impact map and Systems & Numbers Studio
 
-- **Persistent conversations**: every Director Studio conversation is stored locally per project. You can create, switch, rename, archive/restore and permanently delete conversations; an unsubmitted proposal survives reload or restart; archived conversations are read-only.
+- **Unified AgentWorkspace**: Director Studio's left column, Board Room's main area and non-Board room drawers share the same thread, context, asynchronous Run and action-card components. Threads are stored locally per project and support create, switch, rename, archive/restore and permanent deletion.
 - **Workspace memory isolation**: memory is written under the current project's `.foundry/memory/`. Switching projects switches both conversation history and memory; project A never reads project B's conversations, proposals, project context or pending questions.
 - **Local Impact Map**: four projections — player experience, system relationships, production dependencies and evidence/gates — expand only the 5–20 nodes affected by the current change, including cascaded impact, invalidated evidence and affected gates. Zoom, pan, focus, keyboard shortcuts and fullscreen are supported. You open it only when you need to understand impact; there is no second graph to maintain.
 - **Systems & Numbers Studio**: build numeric systems from a blank or heat template. Eight node kinds (source, pool, converter, gate, register, delay, drain, sink) can be added, deleted, dragged and connected. Model name/description/ticks/seed/note, nodes (renaming a node ID migrates every formula, edge, dimension and saved view reference; color and formulas included), parameters (label, unit, description, range, bound attribute), classes/attributes/enums (add, edit, delete, field values and defaults), derived analysis dimensions and saved views are all editable.
@@ -508,6 +534,7 @@ pnpm build
 pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
+pnpm run smoke:board-ui
 pnpm run smoke:experiment-ui
 pnpm run smoke:director-ui
 pnpm run smoke:conversation-ui
@@ -524,7 +551,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 90 passing tests. Fourteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 97 passing tests. Fifteen isolated browser smokes cover the full Board loop (Mandate → research → automatic memo → override decision → G0 draft and human approval → automatic post-G1 review → context inspector → global drawer), project lifecycle and metadata editing, environment/settings, R0/G0 research, echo-experiment creation plus editable experiment design that locks after the first observation, unified Agent Director and the four-projection impact map, thread persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/custom project tests/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
