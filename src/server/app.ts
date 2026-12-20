@@ -302,9 +302,12 @@ async function handleApi(
   }
   const projectRoute = /^\/api\/projects\/([^/]+)$/.exec(url.pathname);
   if (projectRoute && request.method === "PATCH") {
-    const body = await readJson<{ name?: string }>(request);
-    if (!body.name) throw new Error("项目名称不能为空。");
-    const project = runtime.graph.renameProject(decodeURIComponent(projectRoute[1]), body.name);
+    const body = await readJson<{ name?: string; description?: string }>(request);
+    if (typeof body.name !== "string" && typeof body.description !== "string") throw new Error("项目名称不能为空。");
+    const project = runtime.graph.updateProjectMeta(decodeURIComponent(projectRoute[1]), {
+      ...(typeof body.name === "string" ? { name: body.name } : {}),
+      ...(typeof body.description === "string" ? { description: body.description } : {})
+    });
     sendJson(response, 200, projectListPayload(project));
     return;
   }

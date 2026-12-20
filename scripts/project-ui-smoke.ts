@@ -94,11 +94,16 @@ try {
 
   await page.getByRole("button", { name: "打开项目中心" }).click();
   const userCard = page.locator(".project-card").filter({ hasText: "雾港快递" });
-  await userCard.getByRole("button", { name: "重命名" }).click();
+  await userCard.getByRole("button", { name: "编辑信息" }).click();
   await page.locator(".project-rename-form input").fill("雾港快递 2.0");
+  await page.locator(".project-rename-form textarea").fill("验证项目说明可以随时修改并持久化。");
   await page.locator(".project-rename-form").getByRole("button", { name: "保存" }).click();
   await page.getByRole("heading", { name: "雾港快递 2.0" }).waitFor();
-  await page.getByText("已重命名为「雾港快递 2.0」。", { exact: false }).waitFor();
+  await page.getByText("已更新项目信息：「雾港快递 2.0」。", { exact: false }).waitFor();
+  const editedListing = await api<any>("/api/projects");
+  if (editedListing.projects.find((item: any) => item.id === projectId)?.description !== "验证项目说明可以随时修改并持久化。") {
+    throw new Error("Project description edit was not persisted.");
+  }
 
   await page.locator(".project-card").filter({ hasText: "雾港快递 2.0" }).getByRole("button", { name: "归档" }).click();
   await page.getByRole("heading", { name: "从你的项目开始。" }).waitFor();

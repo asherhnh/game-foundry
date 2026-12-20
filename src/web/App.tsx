@@ -719,6 +719,7 @@ export function App() {
   const [newProjectWorkspace, setNewProjectWorkspace] = useState("");
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState("");
+  const [editingProjectDescription, setEditingProjectDescription] = useState("");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [projectActionMessage, setProjectActionMessage] = useState<string | null>(null);
@@ -1228,7 +1229,7 @@ export function App() {
     try {
       const payload = await api<{ project: ProjectSummary; projects: ProjectSummary[] }>(
         `/api/projects/${encodeURIComponent(projectId)}`,
-        { method: "PATCH", body: JSON.stringify({ name: editingProjectName }) }
+        { method: "PATCH", body: JSON.stringify({ name: editingProjectName, description: editingProjectDescription }) }
       );
       setProjects(payload.projects);
       if (state?.project.id === projectId) {
@@ -1236,7 +1237,8 @@ export function App() {
       }
       setEditingProjectId(null);
       setEditingProjectName("");
-      setProjectActionMessage(`已重命名为「${payload.project.name}」。`);
+      setEditingProjectDescription("");
+      setProjectActionMessage(`已更新项目信息：「${payload.project.name}」。`);
     } catch (renameError) {
       setError(renameError instanceof Error ? renameError.message : String(renameError));
     } finally {
@@ -2520,14 +2522,17 @@ export function App() {
                       </div>
                       {editingProjectId === project.id ? (
                         <div className="project-rename-form">
-                          <input autoFocus maxLength={80} value={editingProjectName} onChange={(event) => setEditingProjectName(event.target.value)} />
-                          <button disabled={busy || !editingProjectName.trim()} onClick={() => void renameProject(project.id)}>保存</button>
-                          <button disabled={busy} onClick={() => { setEditingProjectId(null); setEditingProjectName(""); }}>取消</button>
+                          <label>项目名称<input autoFocus maxLength={80} value={editingProjectName} onChange={(event) => setEditingProjectName(event.target.value)} /></label>
+                          <label>一句说明<textarea rows={2} maxLength={400} value={editingProjectDescription} onChange={(event) => setEditingProjectDescription(event.target.value)} placeholder="只写这个项目最值得验证的体验" /></label>
+                          <div className="project-rename-actions">
+                            <button disabled={busy || !editingProjectName.trim()} onClick={() => void renameProject(project.id)}>保存</button>
+                            <button disabled={busy} onClick={() => { setEditingProjectId(null); setEditingProjectName(""); setEditingProjectDescription(""); }}>取消</button>
+                          </div>
                         </div>
                       ) : (
                         <div className="project-card-actions">
                           <button className="open" disabled={busy || state?.project.id === project.id} onClick={() => void switchProject(project.id)}><FolderOpen size={13} />{state?.project.id === project.id ? "已打开" : "打开"}</button>
-                          <button disabled={busy} onClick={() => { setEditingProjectId(project.id); setEditingProjectName(project.name); }}><Pencil size={13} />重命名</button>
+                          <button disabled={busy} onClick={() => { setEditingProjectId(project.id); setEditingProjectName(project.name); setEditingProjectDescription(project.description ?? ""); }}><Pencil size={13} />编辑信息</button>
                           <button disabled={busy} onClick={() => void archiveProject(project.id)}><Archive size={13} />归档</button>
                         </div>
                       )}

@@ -151,6 +151,11 @@ try {
   await viewport.focus();
   const keyboardZoomBefore = await page.locator(".impact-view-controls span").textContent();
   await page.keyboard.press("+");
+  await page.waitForFunction(
+    (before) => document.querySelector(".impact-view-controls span")?.textContent !== before,
+    keyboardZoomBefore,
+    { timeout: 2000 }
+  );
   const keyboardZoomAfter = await page.locator(".impact-view-controls span").textContent();
   if (keyboardZoomBefore === keyboardZoomAfter) throw new Error("Keyboard zoom shortcut did not respond.");
   await page.keyboard.press("0");

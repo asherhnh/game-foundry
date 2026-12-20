@@ -47,7 +47,7 @@ outputs\启动 Game Foundry.exe
 - 项目中心分为：**我的项目 / 已归档 / 示例项目**；示例区默认折叠。
 - 新建项目只填三项：名称、可选一句说明、起点模板（空白或三个示例模板）。
 - 从示例模板创建只复制意图图与关系，不复制场景、实验、轨迹、证据、锦标赛或审计运行数据。
-- 支持重命名、归档、恢复；永久删除只允许已归档用户项目，并必须输入准确项目名确认。
+- 支持编辑项目名称和一句说明（最多 400 字）、归档、恢复；永久删除只允许已归档用户项目，并必须输入准确项目名确认。
 - 当前项目保存在服务端 `meta`，刷新或重新启动仍回到上次项目；归档当前项目后自动切到最近用户项目，否则回首页。
 - 示例项目不可重命名、归档或删除；可以主动查看或以其为模板新建。
 - 每个项目有独立工作目录。新建时可选择目录；留空自动创建到 `workspaces/<项目ID>`。也可在“环境设置”里修改当前项目目录、从系统目录选择器挑选，或直接在资源管理器打开。
@@ -89,7 +89,7 @@ outputs\启动 Game Foundry.exe
 - 只有 Verifier 通过的候选才原子改名进入不可变 `production/builds/<buildId>/`，成为 Alpha 当前主构建，并生成新的技术证据。
 - 失败或恶意路径只留在 rejected／失败记录，不增加构建编号，不改变 Alpha 当前构建。
 - Alpha 冻结要求至少一个通过验证的整合构建、没有 queued/running 工作单、Beta 风险测试非空、占位均有替换方案与日期；冻结后项目阶段进入 G4，不再接收新工作单。
-- 当前模型入口可使用本地确定性样例、OpenAI 兼容 API、Codex CLI 或 Claude Code；模型调用与隔离落盘 Worker 分离。沙箱 Worker 不继承 API Key；超时由 Job Object 终止整棵进程树并删除临时 AppContainer profile。
+- 当前模型入口可使用本地确定性样例、OpenAI 兼容 API、DeepSeek 直连、本地 Codex CLI 或本地 Claude Code；模型调用与隔离落盘 Worker 分离。沙箱 Worker 不继承 API Key；超时由 Job Object 终止整棵进程树并删除临时 AppContainer profile。
 
 ### G4 Beta 验收与唯一 RC 冻结
 
@@ -138,6 +138,15 @@ pnpm run dev:server
 ```
 
 浏览器打开 <http://127.0.0.1:4317>。
+
+### Director 会话、局部影响图与数值系统
+
+- **会话持久化**：Director Studio 的每个会话按项目保存在本机；可新建、切换、重命名、归档／恢复、永久删除；未提交提案刷新或重启后可恢复；已归档会话只读。
+- **工作空间记忆隔离**：记忆写入当前项目工作目录的 `.foundry/memory/`；切换项目即切换会话列表与记忆，A 项目不会读取 B 项目的会话、提案、项目上下文或待决事项。
+- **Local Impact Map**：局部影响图提供玩家体验、系统关系、制作依赖、证据门禁四种投影，突出本次改动直接影响的 5–20 个节点、连锁波及、失效证据与受影响门禁；支持缩放、平移、聚焦、键盘操作与全屏。人只在需要解释影响时查看，不维护第二套图。
+- **Systems & Numbers Studio**：从空白或热量模板可视化建模数值系统；8 类流节点（来源／资源池／转换器／门／寄存器／延迟／消耗／终局统计）可增删、拖动、连线；模型名称／说明／模拟回合／种子／备注、节点（含 ID 改名自动迁移引用、颜色、公式）、参数（显示名／单位／说明／范围／绑定属性）、类／属性／枚举（增删改、字段值与默认值）、派生分析维度、保存视图全部可编辑。
+- 支持安全公式校验、确定性逐回合模拟、参数敏感性、自定义派生维度、关系散点／Pearson r／R²／斜率与滞后分析；保存走 DesignPatch，生成绑定模型指纹的模拟技术证据，并输出 Godot 运行时契约预览。
+- **可编辑边界**：未冻结的模型、项目名称与说明可改；已冻结的切片合同、证据、Build、RC、发布记录与门禁结果不可原地改写，只能生成新修订或新版本；门禁由服务端计算，不接受手工改状态。
 
 ### 三个真实 Godot 机制
 
@@ -246,7 +255,7 @@ pnpm run dev:server
 ### 验证命令
 
 ```powershell
-pnpm test                 # 当前 68 项自动测试
+pnpm test                 # 当前 86 项自动测试
 pnpm build                # 服务端 + Web 生产构建
 pnpm run doctor           # 检查 Godot / Butler 真实状态
 pnpm run m0               # 查看发布前 M0 阻塞项
@@ -259,9 +268,12 @@ pnpm run m0:itch          # 人工配置凭据/目标后显式执行真实 unlis
 
 pnpm run smoke:pulse-ui          # Pulse 隔离浏览器验收
 pnpm run smoke:tournament-ui     # 人工否决、提升、证据与回退验收
-pnpm run smoke:projects-ui       # 首页、新建、切换、重命名、归档、恢复、确认删除
+pnpm run smoke:projects-ui       # 首页、新建、切换、编辑名称与说明、归档、恢复、确认删除
 pnpm run smoke:settings-ui       # 12px 字号、布局、AI 配置脱敏、项目目录
 pnpm run smoke:research-ui       # R0 快照、事实/推断分离、调研决策、G0 人工确认
+pnpm run smoke:director-ui       # Director 对话、局部影响图四投影、缩放/聚焦/全屏
+pnpm run smoke:conversation-ui   # 会话持久化、重命名、归档/恢复、项目记忆隔离
+pnpm run smoke:systems-ui        # 数值系统建模、可编辑字段、模拟、关系分析、证据指纹
 pnpm run smoke:slice-ui          # G2 合同、技术、回响、钩子、品质、产能与进入 G3
 pnpm run smoke:production-ui     # G3 WorkOrder、隔离 Worker、Godot 验证、不可变构建与 Alpha 冻结
 pnpm run smoke:beta-ui           # G4 测试矩阵、缺陷、授权、发布材料、福祉与唯一 RC
@@ -273,18 +285,19 @@ pnpm exec tsx scripts/ui-smoke.ts
 pnpm exec tsx scripts/holdout-ui-smoke.ts
 ```
 
-`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui` 会启动隔离临时数据库和本地服务；手动 UI smoke 需要先启动 `dev:server`。
+上述会启动隔离临时数据库和本地服务的 13 套浏览器回归：`smoke:projects-ui`、`smoke:settings-ui`、`smoke:research-ui`、`smoke:director-ui`、`smoke:conversation-ui`、`smoke:systems-ui`、`smoke:slice-ui`、`smoke:production-ui`、`smoke:beta-ui`、`smoke:release-ui`、`smoke:online-ui`、`smoke:pulse-ui` 与 `smoke:tournament-ui`；手动 UI smoke 需要先启动 `dev:server`。
 
 ### 当前 M0 与能力边界
 
-- 已打通 R0 → G6 全阶段控制面并由 68 项自动测试与 10 套浏览器回归验证。
+- 已打通 R0 → G6 全阶段控制面并由 86 项自动测试与 13 套浏览器回归验证。
 - Godot 4.7.2、Windows x86_64 导出模板和 Godot 引擎摘要已锁定；`m0:godot`、`m0:gdunit`、`m0:window`、`m0:export`、`m0:sandbox` 全部真实通过。
 - 真实 Windows 导出包在干净目录启动退出码 0，核心路径输出 `FOUNDRY_SMOKE_PASS`；包与归档摘要已记录。
 - Butler 已安装；缺少 itch 凭据和预先创建的 unlisted 目标页配置，真实外部发布保持阻塞。
 - Worker OS 隔离已实测：AppContainer SID、0 capabilities、无网络能力、目录外读写被拒绝、API Key 未继承，超时后父子进程均终止、临时 profile 被清理。
 - 已实现单机有界并行 Worker（界面 3 路、服务/API 上限 4 路）与串行合入验证、从 Alpha 当前构建真实采集截图/视频候选、外部 AI 素材收件/确定性清理/人工验收、已接受 PNG/WAV 进入 Godot 构建并由 Verifier 导入验证、可替换外部 AI 素材 Provider 适配协议，以及带凭据 G6 JSON 反馈连接器。本机未配置真实媒体 Provider，不能声称模型已生成；分布式 Worker 调度/弹性扩容仍需后续实现。
 - 平台最低 2 名不同参与者是防伪底线；SOP 的 3 名首次接触目标玩家仍需额外补足，不能混称完整验证。
-- 当前没有任意新项目的可视化创建器；新机制通过 `GameMechanismPlugin` 一次注册。
+- 当前没有全玩法可视化编程器；Systems & Numbers Studio 已支持数值系统的可视化建模、编辑、模拟与分析，但新的 Godot 玩法机制仍通过 `GameMechanismPlugin` 一次注册。
+- 本地 Codex CLI 已实测只读复用当前 `CODEX_HOME` 的 Provider、模型、Profile 与认证并实际调用自选 Provider（DeepSeek）；本地 Claude Code 已适配本机配置读取与调用（本机尚未登录认证）。
 
 ### 环境设置：AI 提供方与项目目录
 
@@ -295,16 +308,16 @@ pnpm exec tsx scripts/holdout-ui-smoke.ts
 | 本地确定性 | 无需网络或密钥 | 离线验收完整流程，结果可重复 |
 | OpenAI 兼容 API | Base URL、模型、API Key | OpenAI 或兼容 `/chat/completions` 的服务 |
 | DeepSeek 直连 | `DEEPSEEK_API_KEY` 或页面密钥、Base URL、模型 | 直接调用 `/chat/completions`，不经 CLI 插件/MCP 冷启动；当前默认 `deepseek-flash` |
-| 本地 Codex CLI | 自动探测 `codex`，可改命令/模型 | 使用独立临时 `CODEX_HOME`、max reasoning 与异步子进程，不加载全局 MCP/插件 |
-| 本地 Claude Code | 自动探测 `claude`，可改命令/模型 | 需要先执行 `claude auth login` |
+| 本地 Codex CLI | 自动探测 `codex`；模型可留空沿用本机配置 | 只读复用当前 `CODEX_HOME` 的 Provider、模型、Profile、认证与 `config.toml`；单次 exec 剥离插件、MCP、桌面市场和通知进程；缺认证时卡片只读显示状态 |
+| 本地 Claude Code | 自动探测 `claude`；模型可留空沿用本机配置 | 只读复用本机 `settings.json`／`.claude.json` 的 Provider、模型、认证与配置；使用 `--safe-mode --strict-mcp-config --tools "" --no-session-persistence`，不写平台会话 |
 
-- 环境设置会区分“未安装 / 已安装未登录 / 已就绪”，并显示探测到的实际路径与版本。
+- 环境设置会区分“未安装 / 已安装未认证 / 已接入”，只读显示探测路径、版本、配置文件、Provider、模型、认证来源与推理等级；要改这些参数就改本机 CLI 配置后重新保存。
 - API Key 只保存在本机工作台数据库，前端只看到是否已配置和末四位；清除后不写入项目源码、Worker 或发布适配器。
 - 模型只生成受 Schema 校验的 `DesignPatch`，不能绕过 CAS、硬规则、证据或人工决策。
 - 默认模型调用超时 5 分钟；可用 `FOUNDRY_AI_TIMEOUT_MS` 覆盖。
-- 所有模型通道的默认思考/推理等级统一为 `max`：OpenAI 兼容与 DeepSeek 发送 `reasoning_effort: "max"`，Codex 隔离配置写 `model_reasoning_effort = "max"`，Claude Code 传 `--effort max`。需要调试时才用 `FOUNDRY_REASONING_EFFORT` 显式覆盖。
+- 所有模型通道的默认思考/推理等级统一为 `max`：OpenAI 兼容与 DeepSeek 发送 `reasoning_effort: "max"`，Codex 调用传 `-c model_reasoning_effort="max"`，Claude Code 传 `--effort max`。需要调试时才用 `FOUNDRY_REASONING_EFFORT` 显式覆盖。
 - 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL` 仍可作为首次启动前的默认值。
-- 当前验收：本机 DeepSeek 直连已真实返回合法机制提案（约 3.6 秒）；Codex CLI 使用独立轻量 `CODEX_HOME` 后不再卡插件/MCP；OpenAI 兼容路径通过本地模拟服务验证。
+- 当前验收：本机 DeepSeek 直连已真实返回合法机制提案；本地 Codex CLI 已实测复用本机配置调用自选 Provider（DeepSeek）；Claude Code 完成配置读取与调用适配（本机尚未登录认证）；OpenAI 兼容路径通过本地模拟服务验证。
 
 ### 文档
 
@@ -347,7 +360,7 @@ pnpm run dev:server
 - The top-bar **Switch project** button opens **My Projects / Archived / Sample Projects**; samples are collapsed.
 - Creating a project needs only a name, optional one-line description and a starter (blank or one of the three samples).
 - Creating from a sample copies only the intent graph and edges, never scenarios, experiments, traces, evidence, tournaments or audit run data.
-- User projects support rename, soft archive, restore and confirmed permanent deletion. Samples are read-only templates.
+- User projects support editing the name and one-line description (up to 400 characters), soft archive, restore and confirmed permanent deletion. Samples are read-only templates.
 - The active project is persisted server-side and restored after reload/restart.
 - Every project has its own workspace. Pick one while creating, or leave it blank to auto-create `workspaces/<projectId>`; change it later in **Environment Settings**, choose a folder through the native dialog, or open it in Explorer.
 - Generated Godot micro-prototypes and design artifacts go under the current project workspace (for example `labs/`). Archiving or permanently deleting a project removes platform records only; it never deletes your source files or assets.
@@ -388,7 +401,7 @@ pnpm run dev:server
 - Only a passing candidate is atomically renamed into immutable `production/builds/<buildId>/`, becomes the Alpha main build and emits fresh technical evidence.
 - Rejected or malicious candidates never increment the integrated build count or replace the Alpha main build.
 - Alpha freeze requires at least one verified integrated build, no queued/running work orders, non-empty Beta risk tests and every placeholder carrying a replacement plan and due date. Freezing advances the project to G4 and closes new work orders.
-- Model providers may be local deterministic output, an OpenAI-compatible API, Codex CLI or Claude Code; they do not receive the sandbox's filesystem or network authority. The AppContainer Worker never inherits API keys. A Job Object terminates the whole process tree on timeout and the ephemeral AppContainer profile is deleted.
+- Model providers may be local deterministic output, an OpenAI-compatible API, DeepSeek direct, local Codex CLI or local Claude Code; they do not receive the sandbox's filesystem or network authority. The AppContainer Worker never inherits API keys. A Job Object terminates the whole process tree on timeout and the ephemeral AppContainer profile is deleted.
 
 ### G4 Beta acceptance and unique RC freeze
 
@@ -424,6 +437,15 @@ pnpm run dev:server
 - A narrow hotfix runs through a fresh release candidate, digest checks, Windows export and clean-directory verification, a Director-AI GO bound to hotfix evidence, Broker publish and channel readback. Failed steps remain failed records and never pretend success.
 - A post-release observation window records hours, scope, new errors and residual notes. It cannot pass while critical incidents are unresolved; passing emits online technical evidence and only then completes G6.
 
+### Director conversations, local impact map and Systems & Numbers Studio
+
+- **Persistent conversations**: every Director Studio conversation is stored locally per project. You can create, switch, rename, archive/restore and permanently delete conversations; an unsubmitted proposal survives reload or restart; archived conversations are read-only.
+- **Workspace memory isolation**: memory is written under the current project's `.foundry/memory/`. Switching projects switches both conversation history and memory; project A never reads project B's conversations, proposals, project context or pending questions.
+- **Local Impact Map**: four projections — player experience, system relationships, production dependencies and evidence/gates — expand only the 5–20 nodes affected by the current change, including cascaded impact, invalidated evidence and affected gates. Zoom, pan, focus, keyboard shortcuts and fullscreen are supported. You open it only when you need to understand impact; there is no second graph to maintain.
+- **Systems & Numbers Studio**: build numeric systems from a blank or heat template. Eight node kinds (source, pool, converter, gate, register, delay, drain, sink) can be added, deleted, dragged and connected. Model name/description/ticks/seed/note, nodes (renaming a node ID migrates every formula, edge, dimension and saved view reference; color and formulas included), parameters (label, unit, description, range, bound attribute), classes/attributes/enums (add, edit, delete, field values and defaults), derived analysis dimensions and saved views are all editable.
+- Safe formula validation, deterministic per-tick simulation, parameter sensitivity, custom derived dimensions, relationship scatter with Pearson r / R² / slope / lag and saved views are included. Saving goes through a DesignPatch, emits simulation technical evidence bound to the model fingerprint, and previews a Godot runtime contract.
+- **Editable vs. frozen**: unfrozen models, project names and descriptions are editable. Frozen slice contracts, evidence, builds, RCs, release records and gate results cannot be rewritten in place; create a new revision or version instead. Gates are always computed server-side and never hand-edited.
+
 ### Environment Settings: AI provider and project workspace
 
 Open **Environment Settings** in the left rail. Changes take effect for the next Director request; no `.env` edit or restart is required.
@@ -433,16 +455,16 @@ Open **Environment Settings** in the left rail. Changes take effect for the next
 | Local deterministic | None | Offline, repeatable process verification |
 | OpenAI-compatible API | Base URL, model, API key | OpenAI or any compatible `/chat/completions` endpoint |
 | DeepSeek direct | `DEEPSEEK_API_KEY` or page key, base URL, model | Calls `/chat/completions` directly, avoiding CLI plugin/MCP cold-start; defaults to `deepseek-flash` |
-| Local Codex CLI | Auto-detected `codex`; command/model overrides | Uses an isolated temporary `CODEX_HOME`, max reasoning and an async child process without global MCP/plugins |
-| Local Claude Code | Auto-detected `claude`; run `claude auth login` first | Reuse the local Claude Code login and quota |
+| Local Codex CLI | Auto-detected `codex`; leave model empty to reuse local config | Read-only reuse of the current `CODEX_HOME` provider, model, profiles, auth and `config.toml`; one-shot exec strips plugins, MCP, desktop marketplaces and notify hooks; missing auth is shown read-only on the card |
+| Local Claude Code | Auto-detected `claude`; leave model empty to reuse local config | Read-only reuse of local `settings.json` / `.claude.json` provider, model, auth and settings; runs with `--safe-mode --strict-mcp-config --tools "" --no-session-persistence` |
 
-- The UI separates **not installed / installed but not logged in / ready**, and shows the detected executable path and version.
+- The UI separates **not installed / installed but not authenticated / connected**, and shows the detected path, version, config file, provider, model, auth source and reasoning effort as read-only values. To change them, edit the local CLI config and save again.
 - The API key stays in the local workbench database. The browser sees only `hasApiKey` and the last four characters; the key is never sent to project code, Workers or release adapters.
 - Model output is still only a schema-validated `DesignPatch`; it cannot bypass CAS, hard rules, evidence or human decisions.
 - Default model timeout is 5 minutes; override with `FOUNDRY_AI_TIMEOUT_MS`.
-- Every model channel defaults to `max` thinking/reasoning: OpenAI-compatible and DeepSeek send `reasoning_effort: "max"`, Codex isolated config writes `model_reasoning_effort = "max"`, and Claude Code receives `--effort max`. Use `FOUNDRY_REASONING_EFFORT` only for an explicit temporary override.
+- Every model channel defaults to `max` thinking/reasoning: OpenAI-compatible and DeepSeek send `reasoning_effort: "max"`, Codex is invoked with `-c model_reasoning_effort="max"`, and Claude Code receives `--effort max`. Use `FOUNDRY_REASONING_EFFORT` only for an explicit temporary override.
 - `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL` remain available as first-run defaults.
-- Verified here: the DeepSeek direct path returned a valid real proposal in about 3.6 seconds; Codex CLI no longer stalls on global plugin/MCP startup after switching to an isolated lightweight `CODEX_HOME`; the OpenAI-compatible path passed against a local mock endpoint.
+- Verified here: the DeepSeek direct path returned a valid real proposal; local Codex CLI reused the local provider configuration and actually called a self-selected provider (DeepSeek); Claude Code config inspection and invocation are implemented but this machine is not logged in; the OpenAI-compatible path passed against a local mock endpoint.
 
 ### Three real Godot mechanisms
 
@@ -481,6 +503,9 @@ pnpm build
 pnpm run smoke:projects-ui
 pnpm run smoke:settings-ui
 pnpm run smoke:research-ui
+pnpm run smoke:director-ui
+pnpm run smoke:conversation-ui
+pnpm run smoke:systems-ui
 pnpm run smoke:slice-ui
 pnpm run smoke:production-ui
 pnpm run smoke:beta-ui
@@ -493,7 +518,7 @@ pnpm run m0
 pnpm run m0:sandbox
 ```
 
-The current automated suite has 68 passing tests. Ten isolated browser smokes cover project lifecycle, environment/settings, R0/G0 research, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
+The current automated suite has 86 passing tests. Thirteen isolated browser smokes cover project lifecycle and metadata editing, environment/settings, R0/G0 research, Director conversations and the four-projection impact map, conversation persistence and workspace memory isolation, Systems & Numbers modeling/editability/simulation evidence, G2 slice readiness, G3 bounded parallel production/Alpha freeze, G4 real-media capture/asset acceptance/Beta/RC freeze, G5 release/rollback, G6 external feedback pull/feedback/incident/observation, Pulse timing and tournament rollback using temporary databases and local servers.
 
 ### Current boundary
 
@@ -502,7 +527,8 @@ The current automated suite has 68 passing tests. Ten isolated browser smokes co
 - OS-level Worker isolation is now verified with a real Windows AppContainer: zero capabilities, no network capability, outside-secret read and outside-write denied, no inherited Butler key, process-tree termination on timeout and ephemeral profile cleanup. Production WorkOrders use this path before digest-verified canonical staging.
 - Bounded single-host Worker parallelism (3 lanes in the UI, service/API cap 4) with serialized integration/verification, real store screenshot/video capture from the current Alpha build, external AI asset inbox/screening/human acceptance routed into verified Godot builds, a replaceable external AI Provider adapter protocol, and a credentialed JSON feedback connector are implemented. No real media Provider or vendor-specific feedback account is configured here, so those external integrations remain unverified beyond local fixtures. Distributed scheduling/elastic scaling remain future work.
 - The platform minimum of 2 distinct participants is an anti-fabrication floor, not the full SOP target of 3 first-contact players.
-- New mechanisms are added through one `GameMechanismPlugin`; there is not yet a visual creator for arbitrary new projects.
+- There is no full visual gameplay programmer yet. Systems & Numbers Studio supports visual modeling, editing, simulation and analysis of numeric systems; new Godot gameplay mechanics are still registered through one `GameMechanismPlugin`.
+- Local Codex CLI has been verified to reuse the current `CODEX_HOME` provider/model/profiles/auth read-only and actually call a self-selected provider (DeepSeek). Local Claude Code config reuse and invocation are implemented; this machine is not authenticated.
 
 See also:
 

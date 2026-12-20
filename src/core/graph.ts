@@ -371,21 +371,33 @@ export class GraphService {
   }
 
   renameProject(projectId: string, rawName: string): Project {
+    return this.updateProjectMeta(projectId, { name: rawName });
+  }
+
+  updateProjectMeta(projectId: string, input: { name?: string; description?: string }): Project {
     const current = this.getProject(projectId);
-    if (current.isSample) throw new Error("示例项目不可重命名；请以它为模板新建项目。");
-    const name = this.normalizeProjectName(projectId, rawName);
+    if (current.isSample) throw new Error("示例项目不可修改；请以它为模板新建项目。");
+    if (typeof input.name !== "string" && typeof input.description !== "string") {
+      throw new Error("没有需要更新的项目信息。");
+    }
+    const name = typeof input.name === "string" ? this.normalizeProjectName(projectId, input.name) : current.name;
+    let description = current.description;
+    if (typeof input.description === "string") {
+      description = input.description.trim();
+      if (description.length > 400) throw new Error("项目说明不能超过 400 个字符。");
+    }
     const timestamp = nowIso();
     this.database.transaction(() => {
       this.database.db
-        .prepare("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?")
-        .run(name, timestamp, projectId);
+        .prepare("UPDATE projects SET name = ?, description = ?, updated_at = ? WHERE id = ?")
+        .run(name, description, timestamp, projectId);
       this.appendAudit(
         projectId,
         current.revision,
         "User via Project Center",
-        "project.rename",
+        name === current.name ? "project.update" : "project.rename",
         projectId,
-        { from: current.name, to: name },
+        { name: { from: current.name, to: name }, descriptionChanged: description !== current.description },
         timestamp
       );
     });

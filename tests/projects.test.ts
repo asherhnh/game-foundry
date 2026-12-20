@@ -65,6 +65,13 @@ test("project lifecycle supports create, clone graph-only template, rename, arch
     assert.throws(() => runtime.graph.renameProject(blank.id, "   "), /不能为空/);
     const renamed = runtime.graph.renameProject(blank.id, "改名为正式项目");
     assert.equal(renamed.name, "改名为正式项目");
+    const described = runtime.graph.updateProjectMeta(blank.id, { description: "  一句话说明这个项目最值得验证的体验。  " });
+    assert.equal(described.name, "改名为正式项目");
+    assert.equal(described.description, "一句话说明这个项目最值得验证的体验。");
+    assert.equal(runtime.graph.updateProjectMeta(blank.id, { name: "正式项目", description: "" }).description, "");
+    assert.throws(() => runtime.graph.updateProjectMeta(blank.id, { description: "x".repeat(401) }), /400/);
+    assert.throws(() => runtime.graph.updateProjectMeta(runtime.demoProjectId, { description: "示例不可改" }), /示例项目/);
+    assert.throws(() => runtime.graph.updateProjectMeta(blank.id, {}), /没有需要更新/);
     runtime.graph.setActiveProjectId(pulse.id);
     const archived = runtime.graph.archiveProject(pulse.id);
     assert.ok(archived.archivedAt);

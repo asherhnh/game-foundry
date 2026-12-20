@@ -1382,9 +1382,11 @@ nav { display: grid; gap: 5px; }
 .project-card-actions button.open { border-color: #526854; color: #c0d5c1; background: #233026; }
 .project-card-actions button.danger, .project-delete-confirm button.danger { border-color: #6f3e39; background: #2a1c1a; color: #e89a93; }
 .project-card-actions button:disabled, .project-rename-form button:disabled, .project-delete-confirm button:disabled { opacity: .35; cursor: default; }
-.project-rename-form { display: flex; gap: 5px; align-items: center; }
+.project-rename-form { display: grid; gap: 6px; min-width: 260px; max-width: 360px; }
+.project-rename-form label { display: grid; gap: 4px; color: #8a978c; font-size: 12px; }
+.project-rename-actions { display: flex; gap: 5px; }
 .project-rename-form input, .project-field input, .project-field textarea, .project-delete-confirm input { border: 1px solid #414d42; border-radius: 7px; background: #141914; color: #e1e5dc; padding: 8px 9px; font-size: 13px; outline: 0; }
-.project-rename-form input { width: 170px; }
+.project-rename-form input, .project-rename-form textarea { width: 100%; resize: vertical; }
 .project-empty-state { display: grid; justify-items: center; text-align: center; padding: 34px 20px; border: 1px dashed #374238; border-radius: 11px; color: #778278; }
 .project-empty-state strong { margin-top: 10px; color: #cfd5cb; font-size: 13px; }
 .project-empty-state p { max-width: 430px; margin: 5px 0 0; font-size: 13px; line-height: 1.55; }

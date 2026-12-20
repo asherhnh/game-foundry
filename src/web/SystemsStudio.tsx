@@ -79,7 +79,7 @@ type Props = {
 };
 
 type NodeKind = SystemFlowNode["kind"];
-type InspectorTab = "node" | "parameters" | "definitions";
+type InspectorTab = "model" | "node" | "parameters" | "definitions";
 type AnalysisTab = "trend" | "relationship" | "sensitivity" | "diagnostics";
 type ViewTransform = { x: number; y: number; k: number };
 type SystemCandidate = { nodeId: string; node: GraphNodeLike; model: SystemModel };
@@ -275,6 +275,7 @@ export function SystemsStudio({
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("node");
   const [analysisTab, setAnalysisTab] = useState<AnalysisTab>("trend");
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [nodeIdDraft, setNodeIdDraft] = useState("");
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -347,6 +348,10 @@ export function SystemsStudio({
     setPlayhead(null);
     setMessage(null);
   }, [draftFingerprint]);
+
+  useEffect(() => {
+    setNodeIdDraft(selectedNode ?? "");
+  }, [selectedNode]);
 
   useEffect(() => {
     if (!draft || !graphRef.current) return;
@@ -547,6 +552,114 @@ export function SystemsStudio({
       model.flow.edges = model.flow.edges.filter((edge) => edge.id !== activeEdge.id);
     });
     setSelectedEdge(null);
+  }
+
+  function replaceIdentifier(expression: string | undefined, oldId: string, newId: string): string | undefined {
+    if (!expression) return expression;
+    const escaped = oldId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return expression.replace(new RegExp(`\\b${escaped}\\b`, "g"), newId);
+  }
+
+  function renameSelectedNode() {
+    if (!draft || !activeNode) return;
+    const nextId = nodeIdDraft.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(nextId)) {
+      setError("节点 ID 只能使用字母、数字、下划线，且不能以数字开头。");
+      return;
+    }
+    if (nextId === activeNode.id) return;
+    if (draft.flow.nodes.some((node) => node.id === nextId)) {
+      setError(`节点 ID“${nextId}”已经存在。`);
+      return;
+    }
+    const oldId = activeNode.id;
+    mutateDraft((model) => {
+      for (const node of model.flow.nodes) {
+        node.formula = replaceIdentifier(node.formula, oldId, nextId);
+        node.capacityFormula = replaceIdentifier(node.capacityFormula, oldId, nextId);
+        node.emitFormula = replaceIdentifier(node.emitFormula, oldId, nextId);
+        node.condition = replaceIdentifier(node.condition, oldId, nextId);
+        node.ratioFormula = replaceIdentifier(node.ratioFormula, oldId, nextId);
+      }
+      for (const edge of model.flow.edges) {
+        if (edge.from === oldId) edge.from = nextId;
+        if (edge.to === oldId) edge.to = nextId;
+        edge.formula = replaceIdentifier(edge.formula, oldId, nextId);
+      }
+      for (const attribute of model.definitions.attributes) {
+        attribute.formula = replaceIdentifier(attribute.formula, oldId, nextId);
+      }
+      for (const dimension of model.analysis.dimensions) {
+        dimension.expression = replaceIdentifier(dimension.expression, oldId, nextId) ?? dimension.expression;
+      }
+      for (const view of model.analysis.views) {
+        if (view.x === oldId) view.x = nextId;
+        if (view.y === oldId) view.y = nextId;
+      }
+      const node = model.flow.nodes.find((item) => item.id === oldId);
+      if (node) node.id = nextId;
+    });
+    setSelectedNode(nextId);
+    setChartSeries((current) => current.map((item) => (item === oldId ? nextId : item)));
+    if (relationX === oldId) setRelationX(nextId);
+    if (relationY === oldId) setRelationY(nextId);
+    if (sensitivityMetric === oldId) setSensitivityMetric(nextId);
+  }
+
+  function removeAttribute(id: string) {
+    mutateDraft((model) => {
+      model.definitions.attributes = model.definitions.attributes.filter((item) => item.id !== id);
+      for (const systemClass of model.definitions.classes) {
+        systemClass.fields = systemClass.fields.filter((field) => field.attributeId !== id);
+      }
+      for (const parameter of model.parameters) {
+        if (parameter.attributeId === id) parameter.attributeId = undefined;
+      }
+    });
+  }
+
+  function removeEnum(id: string) {
+    mutateDraft((model) => {
+      model.definitions.enums = model.definitions.enums.filter((item) => item.id !== id);
+      for (const attribute of model.definitions.attributes) {
+        if (attribute.enumId === id) {
+          attribute.enumId = undefined;
+          if (attribute.kind === "enum") attribute.defaultValue = "";
+        }
+      }
+      for (const systemClass of model.definitions.classes) {
+        for (const field of systemClass.fields) {
+          const attribute = model.definitions.attributes.find((item) => item.id === field.attributeId);
+          if (attribute?.kind === "enum" && !attribute.enumId && typeof field.value === "string") field.value = undefined;
+        }
+      }
+    });
+  }
+
+  function removeClass(id: string) {
+    mutateDraft((model) => {
+      model.definitions.classes = model.definitions.classes.filter((item) => item.id !== id);
+    });
+  }
+
+  function updateAnalysisDimension(id: string, patch: Partial<SystemModel["analysis"]["dimensions"][number]>) {
+    mutateDraft((model) => {
+      const dimension = model.analysis.dimensions.find((item) => item.id === id);
+      if (dimension) Object.assign(dimension, patch);
+    });
+  }
+
+  function removeAnalysisView(id: string) {
+    mutateDraft((model) => {
+      model.analysis.views = model.analysis.views.filter((item) => item.id !== id);
+    });
+  }
+
+  function updateAnalysisView(id: string, patch: Partial<SystemModel["analysis"]["views"][number]>) {
+    mutateDraft((model) => {
+      const view = model.analysis.views.find((item) => item.id === id);
+      if (view) Object.assign(view, patch);
+    });
   }
 
   function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -1169,17 +1282,37 @@ export function SystemsStudio({
                   <div className="system-saved-views">
                     <small>保存的视图</small>
                     {draft.analysis.views.length ? draft.analysis.views.map((view) => (
-                      <button key={view.id} onClick={() => applyAnalysisView(view)} title={view.note}>{view.label}</button>
+                      <div key={view.id} className="system-saved-view-card">
+                        <button type="button" className="system-view-apply" onClick={() => applyAnalysisView(view)} title={view.note || view.label}>{view.label}</button>
+                        <details className="system-view-edit">
+                          <summary aria-label={`编辑保存视图 ${view.label}`}>编辑</summary>
+                          <div className="system-view-fields">
+                            <label>名称<input aria-label={`保存视图名称 ${view.id}`} value={view.label} onChange={(event) => updateAnalysisView(view.id, { label: event.target.value })} /></label>
+                            <label>滞后<input aria-label={`保存视图滞后 ${view.id}`} type="number" min={0} max={24} value={view.lag} onChange={(event) => updateAnalysisView(view.id, { lag: Math.max(0, Math.min(24, Math.round(Number(event.target.value) || 0))) })} /></label>
+                            <label>备注<input aria-label={`保存视图备注 ${view.id}`} value={view.note} onChange={(event) => updateAnalysisView(view.id, { note: event.target.value })} /></label>
+                          </div>
+                        </details>
+                        <button type="button" className="system-view-delete" aria-label={`删除视图 ${view.id}`} onClick={() => removeAnalysisView(view.id)}><X size={12} /></button>
+                      </div>
                     )) : <span>还没有保存的关系视图</span>}
                   </div>
                   <details className="system-dimension-builder">
                     <summary><Plus size={13} />自定义分析维度 · {draft.analysis.dimensions.length}</summary>
                     <div className="system-dimension-list">
                       {draft.analysis.dimensions.map((dimension) => (
-                        <span key={dimension.id} title={dimension.description}>
-                          <b>{dimension.label}</b><code>{dimension.expression}</code>
-                          <button onClick={() => removeAnalysisDimension(dimension.id)} aria-label={`删除分析维度 ${dimension.label}`}><X size={12} /></button>
-                        </span>
+                        <article key={dimension.id} className="system-dimension-card">
+                          <div className="system-dimension-head">
+                            <b>{dimension.label || dimension.id}</b>
+                            <code>{dimension.id}</code>
+                            <button type="button" onClick={() => removeAnalysisDimension(dimension.id)} aria-label={`删除分析维度 ${dimension.label}`}><X size={12} /></button>
+                          </div>
+                          <div className="system-dimension-edit">
+                            <label>名称<input aria-label={`分析维度名称 ${dimension.id}`} value={dimension.label} onChange={(event) => updateAnalysisDimension(dimension.id, { label: event.target.value })} /></label>
+                            <label>单位<input aria-label={`分析维度单位 ${dimension.id}`} value={dimension.unit} onChange={(event) => updateAnalysisDimension(dimension.id, { unit: event.target.value })} /></label>
+                            <label className="system-dimension-expression">公式<input aria-label={`分析维度公式 ${dimension.id}`} value={dimension.expression} onChange={(event) => updateAnalysisDimension(dimension.id, { expression: event.target.value })} /></label>
+                            <label className="system-dimension-note">说明<input aria-label={`分析维度说明 ${dimension.id}`} value={dimension.description} onChange={(event) => updateAnalysisDimension(dimension.id, { description: event.target.value })} /></label>
+                          </div>
+                        </article>
                       ))}
                     </div>
                     <div className="system-dimension-form">
@@ -1242,10 +1375,30 @@ export function SystemsStudio({
 
           <aside className="systems-inspector">
             <div className="systems-inspector-tabs" role="tablist" aria-label="系统模型属性">
+              <button role="tab" aria-selected={inspectorTab === "model"} className={inspectorTab === "model" ? "active" : ""} onClick={() => setInspectorTab("model")}><Calculator size={14} />模型</button>
               <button role="tab" aria-selected={inspectorTab === "node"} className={inspectorTab === "node" ? "active" : ""} onClick={() => setInspectorTab("node")}><SlidersHorizontal size={14} />节点</button>
               <button role="tab" aria-selected={inspectorTab === "parameters"} className={inspectorTab === "parameters" ? "active" : ""} onClick={() => setInspectorTab("parameters")}><SlidersHorizontal size={14} />调参</button>
               <button role="tab" aria-selected={inspectorTab === "definitions"} className={inspectorTab === "definitions" ? "active" : ""} onClick={() => setInspectorTab("definitions")}><Database size={14} />定义</button>
             </div>
+
+            {inspectorTab === "model" && (
+              <div className="systems-inspector-body">
+                <div className="systems-inspector-heading"><small>MODEL SETTINGS</small><strong>{draft.name}</strong><code>{draft.engineVersion}</code></div>
+                <label>模型名称<input value={draft.name} onChange={(event) => mutateDraft((model) => { model.name = event.target.value; })} /></label>
+                <label>说明<textarea rows={3} value={draft.description} onChange={(event) => mutateDraft((model) => { model.description = event.target.value; })} /></label>
+                <div className="systems-field-grid">
+                  <label>模拟总回合<input type="number" min={1} max={2000} value={draft.simulation.ticks} onChange={(event) => mutateDraft((model) => { model.simulation.ticks = Math.max(1, Math.min(2000, Number(event.target.value))); })} /></label>
+                  <label>随机种子<input type="number" value={draft.simulation.seed} onChange={(event) => mutateDraft((model) => { model.simulation.seed = Math.round(Number(event.target.value)); })} /></label>
+                </div>
+                <label>模拟备注<textarea rows={3} value={draft.simulation.note} onChange={(event) => mutateDraft((model) => { model.simulation.note = event.target.value; })} /></label>
+                <div className="systems-readonly-facts">
+                  <span><b>Schema</b>{draft.schemaVersion}</span>
+                  <span><b>Engine</b>{draft.engineVersion}</span>
+                  <span><b>语义摘要</b>{draftFingerprint}</span>
+                </div>
+                <p className="systems-model-help">模型定义、公式、参数和流图共用一个 Schema。保存时会作为一次普通 DesignPatch 进入主线；布局和分析视图不会改变运行时语义摘要。</p>
+              </div>
+            )}
 
             {inspectorTab === "node" && (
               <div className="systems-inspector-body">
@@ -1263,6 +1416,10 @@ export function SystemsStudio({
                 ) : activeNode ? (
                   <>
                     <div className="systems-inspector-heading"><small>{NODE_META[activeNode.kind].label.toUpperCase()}</small><strong>{activeNode.label}</strong><code>{activeNode.id}</code></div>
+                    <div className="systems-id-editor">
+                      <label>节点 ID（可改名并自动迁移引用）<input value={nodeIdDraft} onChange={(event) => setNodeIdDraft(event.target.value)} /></label>
+                      <button disabled={nodeIdDraft.trim() === activeNode.id} onClick={renameSelectedNode}>应用</button>
+                    </div>
                     <label>名称<input value={activeNode.label} onChange={(event) => mutateDraft((model) => { const node = model.flow.nodes.find((item) => item.id === activeNode.id); if (node) node.label = event.target.value; })} /></label>
                     <div className="systems-field-grid">
                       <label>节点类型<select value={activeNode.kind} onChange={(event) => mutateDraft((model) => { const node = model.flow.nodes.find((item) => item.id === activeNode.id); if (node) node.kind = event.target.value as NodeKind; })}>{(Object.keys(NODE_META) as NodeKind[]).map((kind) => <option key={kind} value={kind}>{NODE_META[kind].label}</option>)}</select></label>
@@ -1300,6 +1457,7 @@ export function SystemsStudio({
                       <label>默认值<input type="number" step={0.1} value={activeNode.value} onChange={(event) => mutateDraft((model) => { const node = model.flow.nodes.find((item) => item.id === activeNode.id); if (node) node.value = Number(event.target.value); })} /></label>
                       <label>单位<input value={activeNode.unit} onChange={(event) => mutateDraft((model) => { const node = model.flow.nodes.find((item) => item.id === activeNode.id); if (node) node.unit = event.target.value; })} /></label>
                     </div>
+                    <label>节点颜色<input type="color" value={activeNode.color ?? "#68756b"} onChange={(event) => mutateDraft((model) => { const node = model.flow.nodes.find((item) => item.id === activeNode.id); if (node) node.color = event.target.value; })} /></label>
                     <button className="systems-danger-button" onClick={deleteSelectedNode}><Trash2 size={14} />删除节点</button>
                   </>
                 ) : (
@@ -1313,7 +1471,11 @@ export function SystemsStudio({
                 <div className="systems-inspector-heading"><small>TUNING PARAMETERS</small><strong>调参只改数值，不改结构</strong><button onClick={addParameter}><Plus size={13} />新增</button></div>
                 {draft.parameters.map((parameter) => (
                   <article className="systems-parameter-card" key={parameter.id}>
-                    <div><strong>{parameter.label}</strong><button onClick={() => removeParameter(parameter.id)} aria-label={`删除参数 ${parameter.label}`}><X size={13} /></button></div>
+                    <div><strong>{parameter.label}</strong><code>{parameter.id}</code><button onClick={() => removeParameter(parameter.id)} aria-label={`删除参数 ${parameter.label}`}><X size={13} /></button></div>
+                    <div className="systems-field-grid">
+                      <label>显示名<input value={parameter.label} onChange={(event) => updateParameter(parameter.id, { label: event.target.value })} /></label>
+                      <label>单位<input value={parameter.unit} onChange={(event) => updateParameter(parameter.id, { unit: event.target.value })} /></label>
+                    </div>
                     <label>数值
                       <input
                         type="number"
@@ -1345,7 +1507,7 @@ export function SystemsStudio({
                         {draft.definitions.attributes.map((attribute) => <option key={attribute.id} value={attribute.id}>{attribute.label}</option>)}
                       </select>
                     </label>
-                    <p>{parameter.description || "—"}</p>
+                    <label>说明<input value={parameter.description} onChange={(event) => updateParameter(parameter.id, { description: event.target.value })} placeholder="这个参数影响什么决策或体验" /></label>
                   </article>
                 ))}
               </div>
@@ -1360,16 +1522,25 @@ export function SystemsStudio({
                     <details key={attribute.id} className="systems-definition-item">
                       <summary><span><b>{attribute.label}</b><small>{attribute.id} · {attribute.kind}</small></span><em>{String(attribute.defaultValue ?? "—")}</em></summary>
                       <div>
+                        <div className="systems-id-row"><code>{attribute.id}</code><button type="button" className="systems-mini-danger" onClick={() => removeAttribute(attribute.id)}>删除属性</button></div>
                         <label>显示名<input value={attribute.label} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.label = event.target.value; })} /></label>
                         <div className="systems-field-grid">
                           <label>类型<select value={attribute.kind} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.kind = event.target.value as typeof attribute.kind; })}>{["number", "integer", "boolean", "enum", "formula"].map((kind) => <option key={kind}>{kind}</option>)}</select></label>
                           <label>单位<input value={attribute.unit} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.unit = event.target.value; })} /></label>
                         </div>
                         {attribute.kind === "number" || attribute.kind === "integer" ? (
-                          <div className="systems-range-fields">
+                          <div className="systems-range-fields four">
                             <label>默认<input type="number" value={Number(attribute.defaultValue ?? 0)} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.defaultValue = Number(event.target.value); })} /></label>
                             <label>最小<input type="number" value={attribute.min ?? 0} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.min = Number(event.target.value); })} /></label>
                             <label>最大<input type="number" value={attribute.max ?? 100} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.max = Number(event.target.value); })} /></label>
+                            <label>步进<input type="number" min={0.001} value={attribute.step ?? 1} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.step = Math.max(0.001, Number(event.target.value)); })} /></label>
+                          </div>
+                        ) : attribute.kind === "boolean" ? (
+                          <label className="systems-inline-check"><input type="checkbox" checked={Boolean(attribute.defaultValue)} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.defaultValue = event.target.checked; })} />默认开启</label>
+                        ) : attribute.kind === "enum" ? (
+                          <div className="systems-field-grid">
+                            <label>枚举类型<select value={attribute.enumId ?? ""} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.enumId = event.target.value || undefined; })}><option value="">未绑定</option>{draft.definitions.enums.map((enumItem) => <option key={enumItem.id} value={enumItem.id}>{enumItem.label}</option>)}</select></label>
+                            <label>默认项<select value={String(attribute.defaultValue ?? "")} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.defaultValue = event.target.value; })}><option value="">无</option>{draft.definitions.enums.find((enumItem) => enumItem.id === attribute.enumId)?.values.map((value) => <option key={value.id} value={value.id}>{value.label}</option>)}</select></label>
                           </div>
                         ) : attribute.kind === "formula" ? (
                           <label>派生公式<input value={attribute.formula ?? ""} onChange={(event) => mutateDraft((model) => { const item = model.definitions.attributes.find((entry) => entry.id === attribute.id); if (item) item.formula = event.target.value || undefined; })} /></label>
@@ -1383,10 +1554,38 @@ export function SystemsStudio({
                   <header><strong>类</strong><button onClick={addClass}><Plus size={13} />新增</button></header>
                   {draft.definitions.classes.map((systemClass) => (
                     <article key={systemClass.id} className="systems-class-card">
-                      <div><strong>{systemClass.label}</strong><code>{systemClass.id}</code></div>
-                      <p>{systemClass.description || "未填写说明"}</p>
+                      <div><strong>{systemClass.label}</strong><code>{systemClass.id}</code><button type="button" className="systems-mini-danger" onClick={() => removeClass(systemClass.id)}>删除类</button></div>
+                      <label>类名<input value={systemClass.label} onChange={(event) => mutateDraft((model) => { const item = model.definitions.classes.find((entry) => entry.id === systemClass.id); if (item) item.label = event.target.value; })} /></label>
+                      <label>说明<input value={systemClass.description} onChange={(event) => mutateDraft((model) => { const item = model.definitions.classes.find((entry) => entry.id === systemClass.id); if (item) item.description = event.target.value; })} /></label>
                       <div className="systems-class-fields">
-                        {systemClass.fields.map((field) => <span key={field.attributeId}>{draft.definitions.attributes.find((item) => item.id === field.attributeId)?.label ?? field.attributeId}<button onClick={() => mutateDraft((model) => { const item = model.definitions.classes.find((entry) => entry.id === systemClass.id); if (item) item.fields = item.fields.filter((entry) => entry.attributeId !== field.attributeId); })}><X size={12} /></button></span>)}
+                        {systemClass.fields.map((field) => {
+                          const attribute = draft.definitions.attributes.find((item) => item.id === field.attributeId);
+                          const updateField = (value: unknown) =>
+                            mutateDraft((model) => {
+                              const item = model.definitions.classes.find((entry) => entry.id === systemClass.id);
+                              const target = item?.fields.find((entry) => entry.attributeId === field.attributeId);
+                              if (target) target.value = value as string | number | boolean;
+                            });
+                          return (
+                            <span key={field.attributeId}>
+                              <b>{attribute?.label ?? field.attributeId}</b>
+                              {attribute?.kind === "boolean" ? (
+                                <input type="checkbox" checked={Boolean(field.value ?? attribute.defaultValue)} onChange={(event) => updateField(event.target.checked)} />
+                              ) : attribute?.kind === "enum" ? (
+                                <select value={String(field.value ?? attribute.defaultValue ?? "")} onChange={(event) => updateField(event.target.value)}>
+                                  {draft.definitions.enums.find((enumItem) => enumItem.id === attribute.enumId)?.values.map((value) => <option key={value.id} value={value.id}>{value.label}</option>)}
+                                </select>
+                              ) : (
+                                <input
+                                  type={attribute && ["number", "integer"].includes(attribute.kind) ? "number" : "text"}
+                                  value={String(field.value ?? attribute?.defaultValue ?? "")}
+                                  onChange={(event) => updateField(attribute && ["number", "integer"].includes(attribute.kind) ? Number(event.target.value) : event.target.value)}
+                                />
+                              )}
+                              <button aria-label={`移除字段 ${attribute?.label ?? field.attributeId}`} onClick={() => mutateDraft((model) => { const item = model.definitions.classes.find((entry) => entry.id === systemClass.id); if (item) item.fields = item.fields.filter((entry) => entry.attributeId !== field.attributeId); })}><X size={12} /></button>
+                            </span>
+                          );
+                        })}
                       </div>
                       <select
                         value=""
@@ -1409,8 +1608,18 @@ export function SystemsStudio({
                   <header><strong>枚举</strong><button onClick={addEnum}><Plus size={13} />新增</button></header>
                   {draft.definitions.enums.map((enumItem) => (
                     <article key={enumItem.id} className="systems-enum-card">
-                      <strong>{enumItem.label}</strong><code>{enumItem.id}</code>
-                      <div>{enumItem.values.map((value) => <span key={value.id}>{value.label}<small>{value.id}</small></span>)}</div>
+                      <div><strong>{enumItem.label}</strong><code>{enumItem.id}</code><button type="button" className="systems-mini-danger" onClick={() => removeEnum(enumItem.id)}>删除枚举</button></div>
+                      <label>枚举名<input value={enumItem.label} onChange={(event) => mutateDraft((model) => { const item = model.definitions.enums.find((entry) => entry.id === enumItem.id); if (item) item.label = event.target.value; })} /></label>
+                      <div className="systems-enum-values">
+                        {enumItem.values.map((value) => (
+                          <span key={value.id}>
+                            <input value={value.label} onChange={(event) => mutateDraft((model) => { const item = model.definitions.enums.find((entry) => entry.id === enumItem.id)?.values.find((entry) => entry.id === value.id); if (item) item.label = event.target.value; })} />
+                            <small>{value.id}</small>
+                            <button aria-label={`删除枚举项 ${value.label}`} disabled={enumItem.values.length <= 1} onClick={() => mutateDraft((model) => { const item = model.definitions.enums.find((entry) => entry.id === enumItem.id); if (item) item.values = item.values.filter((entry) => entry.id !== value.id); })}><X size={12} /></button>
+                          </span>
+                        ))}
+                        <button type="button" className="systems-add-inline" onClick={() => mutateDraft((model) => { const item = model.definitions.enums.find((entry) => entry.id === enumItem.id); if (!item) return; const ids = new Set(item.values.map((value) => value.id)); const id = nextIdentifier("value_", ids); item.values.push({ id, label: `选项 ${item.values.length + 1}` }); })}><Plus size={12} />新增枚举项</button>
+                      </div>
                     </article>
                   ))}
                 </section>
